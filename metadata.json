@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Markets",
+  "description": "Institutional share market analysis platform with real-time stock feeds, interactive technical charting, drawing annotations, and financial news sentiment analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
