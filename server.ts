@@ -23,7 +23,7 @@ import {
   searchSymbols,
 } from './src/server/marketService.ts';
 import { getNewsWithSentiment } from './src/server/newsService.ts';
-import { getOptionChain } from './src/server/optionsService.ts';
+import { getOptionChain, searchOptionDirectory } from './src/server/optionsService.ts';
 import {
   DEFAULT_SIGNAL_CONFIG,
   classifyScoreAction,
@@ -159,6 +159,7 @@ async function startServer() {
       neutralCount: analysis.neutralCount,
       sellCount: analysis.sellCount,
       entryPrice: analysis.entryPrice,
+      currentPrice: analysis.currentPrice,
       stopLoss: analysis.stopLoss,
       target1: analysis.target1,
       target2: analysis.target2,
@@ -169,6 +170,13 @@ async function startServer() {
       supertrendState: analysis.supertrendState,
       macdState: analysis.macdState,
       summaryReason: analysis.summaryReason,
+      signalTime: analysis.signalTime,
+      signalAnchorType: analysis.signalAnchorType,
+      outcome: analysis.outcome,
+      outcomeTime: analysis.outcomeTime,
+      pnlPercent: analysis.pnlPercent,
+      recentWinRate: analysis.recentWinRate,
+      recentTotalCalls: analysis.recentTotalCalls,
       dataSource,
     };
 
@@ -268,7 +276,19 @@ async function startServer() {
     }
   });
 
-  // 4D. Live Option Chain Endpoint (Indian NSE/BSE + US Options)
+  // 4D. Optionable Stocks & Indices Directory + Live Search
+  app.get('/api/market/options/directory', async (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const market = typeof req.query.market === 'string' ? req.query.market : 'ALL';
+      const items = await searchOptionDirectory(q, market);
+      res.json({ items });
+    } catch {
+      res.status(500).json({ error: 'Failed to load optionable stocks directory.' });
+    }
+  });
+
+  // 4E. Live Option Chain Endpoint (All Indian NSE/BSE F&O + US Options)
   app.get('/api/market/options/:symbol', async (req, res) => {
     try {
       const symbol = sanitizeSymbol(req.params.symbol ?? '');
@@ -281,7 +301,7 @@ async function startServer() {
       const chain = await getOptionChain(symbol, rawExpiry);
       if (!chain) {
         res.status(404).json({
-          error: `Live option chain is not available for ${symbol}. Try NIFTY 50, BANKNIFTY, SENSEX, RELIANCE, HDFCBANK, NVDA, or AAPL.`,
+          error: `No active F&O option chain found for ${symbol}. Cash-only stocks without listed derivatives contracts do not have option chains — try any NSE F&O stock (e.g. RELIANCE, AXISBANK, TITAN, HAL, SBIN) or US optionable stock (e.g. NVDA, AAPL, AMD, SPY).`,
         });
         return;
       }

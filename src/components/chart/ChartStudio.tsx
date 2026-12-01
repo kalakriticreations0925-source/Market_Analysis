@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BarChart2,
+  Bookmark,
+  BookmarkCheck,
   CandlestickChart,
   ChevronRight,
   Crosshair,
   Layers,
   LineChart,
+  Lock,
   Minus,
   Plus,
   RotateCcw,
@@ -30,10 +33,17 @@ import type {
   MultiTimeframeSignalResponse,
   NewsResponse,
   OHLCVBar,
+  RecordedSignalEntry,
   StockQuote,
   TimeframeKey,
 } from '../../types/market.ts';
 import { computeAllIndicators, computeBuySellSignal } from '../../lib/indicators.ts';
+import {
+  buildRecordKey,
+  formatSignalTimestamp,
+  formatTimeframeShort,
+  isDirectionalAction,
+} from '../../lib/signalLedger.ts';
 import {
   formatCompactNumber,
   formatMarketCap,
@@ -68,6 +78,13 @@ interface ChartStudioProps {
   symbolNews: NewsResponse | null;
   onOpenNewsTab: () => void;
   onOpenOptions?: (symbol: string) => void;
+  recordedSignals: RecordedSignalEntry[];
+  onRecordSignal: (
+    payload: Omit<
+      RecordedSignalEntry,
+      'id' | 'recordedAt' | 'sessionDate' | 'highestSeen' | 'lowestSeen'
+    >
+  ) => void;
   isDark: boolean;
 }
 
@@ -114,6 +131,8 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
   symbolNews,
   onOpenNewsTab,
   onOpenOptions,
+  recordedSignals,
+  onRecordSignal,
   isDark,
 }) => {
   const [activeTool, setActiveTool] = useState<DrawingToolType>('cursor');
@@ -123,6 +142,17 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
     dir: 'reset',
     seq: 0,
   });
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsMobileViewport(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   // Fetch Multi-Timeframe (5m, 10m, 15m, 1h, Day) Buy/Sell Confluence for active symbol
   useEffect(() => {
@@ -178,20 +208,20 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
   const isPositive = (quote?.change ?? 0) >= 0;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3 sm:gap-4">
       {/* Instrument Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-5 py-4">
-        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 font-display">
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg px-3.5 py-3 sm:px-5 sm:py-4">
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5 min-w-0">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 font-display shrink-0">
                 {getDisplayTicker(symbol)}
               </h1>
-              <span className="text-sm text-slate-500 dark:text-slate-400">
+              <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 truncate">
                 {quote?.name ?? symbol}
               </span>
             </div>
-            <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
               <span>{quote?.exchange ?? 'MARKET'}</span>
               {quote?.marketOpen !== undefined && (
                 <>
@@ -207,32 +237,32 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                   </span>
                 </>
               )}
-              <span aria-hidden="true">·</span>
-              <span>{quote?.sector ?? 'Equities'}</span>
+              <span className="hidden sm:inline" aria-hidden="true">·</span>
+              <span className="hidden sm:inline">{quote?.sector ?? 'Equities'}</span>
               {quote?.marketCap && (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">
+                  <span className="hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="hidden sm:inline font-mono tabular-nums">
                     Mkt Cap {formatMarketCap(quote.marketCap, quote.currency)}
                   </span>
                 </>
               )}
               {quote?.peRatio && (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">P/E {quote.peRatio.toFixed(1)}</span>
+                  <span className="hidden md:inline" aria-hidden="true">·</span>
+                  <span className="hidden md:inline font-mono tabular-nums">P/E {quote.peRatio.toFixed(1)}</span>
                 </>
               )}
             </div>
           </div>
 
           {quote && (
-            <div className="flex items-baseline gap-3">
-              <span className="text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+            <div className="flex items-baseline gap-2.5 sm:gap-3">
+              <span className="text-xl sm:text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-50">
                 {formatPrice(quote.price, quote.currency)}
               </span>
               <span
-                className={`inline-flex items-center gap-1 text-sm font-mono font-medium tabular-nums ${
+                className={`inline-flex items-center gap-1 text-xs sm:text-sm font-mono font-medium tabular-nums ${
                   isPositive
                     ? 'text-emerald-600 dark:text-emerald-400'
                     : 'text-red-600 dark:text-red-400'
@@ -249,7 +279,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-4 sm:gap-5 w-full sm:w-auto">
           {quote && (
             <div className="hidden xl:flex items-center gap-5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
               <div>
@@ -271,12 +301,12 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             {onOpenOptions && (
               <button
                 type="button"
                 onClick={() => onOpenOptions(symbol)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 min-h-[38px] sm:min-h-0 py-2 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Layers className="h-3.5 w-3.5" />
                 Option Chain
@@ -286,7 +316,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
             <button
               type="button"
               onClick={() => onToggleTrack(symbol)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[38px] sm:min-h-0 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isTracked
                   ? 'border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                   : 'bg-blue-600 text-white hover:bg-blue-700'
@@ -313,9 +343,9 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
         {/* Left & Center: Chart Toolbar + Drawing Rail + Canvas (9 cols on xl) */}
         <div className="xl:col-span-9 flex flex-col border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
           {/* Top Chart Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 px-2.5 sm:px-3.5 py-2 sm:py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80">
             {/* Top Candle Interval Switcher (TradingView Style: 5m, 10m, 15m, 1h, Day, Week) */}
-            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800">
+            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 overflow-x-auto no-scrollbar max-w-full">
               {TOP_INTERVALS.map((item) => {
                 const active = item.match
                   ? item.match.includes(timeframe)
@@ -325,7 +355,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                     key={item.key}
                     type="button"
                     onClick={() => onTimeframeChange(item.key)}
-                    className={`px-2.5 py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       active
                         ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -338,47 +368,47 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
             </div>
 
             {/* Chart Type + Indicators + Zoom */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full sm:overflow-visible">
               {/* Chart Type Switcher */}
-              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 shrink-0">
                 <button
                   type="button"
                   onClick={() => onChartTypeChange('candlestick')}
                   title="Candlestick Chart"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                     chartType === 'candlestick'
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   <CandlestickChart className="h-3.5 w-3.5" />
-                  Candles
+                  <span className="hidden sm:inline">Candles</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onChartTypeChange('bar')}
                   title="OHLC Bar Chart"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                     chartType === 'bar'
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   <BarChart2 className="h-3.5 w-3.5" />
-                  OHLC Bar
+                  <span className="hidden sm:inline">OHLC Bar</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onChartTypeChange('line')}
                   title="Line Chart"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                     chartType === 'line'
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   <LineChart className="h-3.5 w-3.5" />
-                  Line
+                  <span className="hidden sm:inline">Line</span>
                 </button>
               </div>
 
@@ -386,33 +416,40 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
               <button
                 type="button"
                 onClick={() => toggleIndicator('signals')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   indicatorConfig.signals
                     ? 'border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                     : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
                 }`}
               >
                 <Activity className="h-3.5 w-3.5" />
-                Buy/Sell Signals
+                <span className="sm:hidden">Signals</span>
+                <span className="hidden sm:inline">Buy/Sell Signals</span>
               </button>
 
               {/* Technical Indicators Popover Trigger */}
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowIndicatorsMenu((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
                     showIndicatorsMenu
                       ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                   }`}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  Indicators ({activeIndicatorCount})
+                  <span className="sm:hidden">Ind ({activeIndicatorCount})</span>
+                  <span className="hidden sm:inline">Indicators ({activeIndicatorCount})</span>
                 </button>
 
                 {showIndicatorsMenu && (
-                  <div className="absolute right-0 mt-1.5 z-30 w-72 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-3.5">
+                  <>
+                    <div
+                      className="fixed inset-0 z-30 bg-slate-950/35 sm:hidden"
+                      onClick={() => setShowIndicatorsMenu(false)}
+                    />
+                    <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-auto sm:right-0 sm:mt-1.5 z-40 sm:w-72 max-h-[75dvh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-3.5">
                     <div className="flex items-center justify-between mb-2.5">
                       <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                         Technical Indicators
@@ -544,11 +581,12 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                       </div>
                     </div>
                   </div>
+                  </>
                 )}
               </div>
 
               {/* Zoom Controls */}
-              <div className="flex items-center border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-800">
+              <div className="flex items-center border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-800 shrink-0">
                 <button
                   type="button"
                   onClick={() => setZoomTrigger((z) => ({ dir: 'in', seq: z.seq + 1 }))}
@@ -580,10 +618,10 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
             </div>
           </div>
 
-          {/* Chart Body: Drawing Tool Rail + Interactive Canvas */}
-          <div className="flex flex-1 min-h-[540px]">
-            {/* Left Vertical Drawing Rail */}
-            <div className="w-11 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900 flex flex-col items-center py-2 gap-1">
+          {/* Chart Body: Responsive Drawing Tool Rail (horizontal on mobile, vertical rail on md+) + Interactive Canvas */}
+          <div className="flex flex-col md:flex-row flex-1 min-h-[380px] md:min-h-[540px]">
+            {/* Drawing Tools Rail */}
+            <div className="w-full md:w-11 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900 flex flex-row md:flex-col items-center px-2 py-1.5 md:px-0 md:py-2 gap-1 overflow-x-auto no-scrollbar">
               {DRAWING_TOOLS.map((tool) => {
                 const Icon = tool.icon;
                 const active = activeTool === tool.id;
@@ -594,7 +632,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                     title={tool.label}
                     aria-label={tool.label}
                     onClick={() => setActiveTool(tool.id)}
-                    className={`w-8 h-8 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                    className={`w-9 h-9 md:w-8 md:h-8 shrink-0 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                       active
                         ? 'bg-blue-600 text-white'
                         : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
@@ -605,7 +643,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                 );
               })}
 
-              <div className="my-1.5 w-6 border-t border-slate-200 dark:border-slate-800" />
+              <div className="mx-1 h-5 w-px md:mx-0 md:my-1.5 md:h-px md:w-6 bg-slate-200 dark:bg-slate-800 shrink-0" />
 
               <button
                 type="button"
@@ -613,7 +651,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                 aria-label="Undo Last Annotation"
                 disabled={symbolDrawings.length === 0}
                 onClick={onUndoDrawing}
-                className="w-8 h-8 flex items-center justify-center rounded-md text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                className="w-9 h-9 md:w-8 md:h-8 shrink-0 flex items-center justify-center rounded-md text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Undo2 className="h-4 w-4" />
               </button>
@@ -624,7 +662,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                 aria-label="Clear All Annotations"
                 disabled={symbolDrawings.length === 0}
                 onClick={onClearDrawings}
-                className="w-8 h-8 flex items-center justify-center rounded-md text-slate-600 dark:text-slate-400 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                className="w-9 h-9 md:w-8 md:h-8 shrink-0 flex items-center justify-center rounded-md text-slate-600 dark:text-slate-400 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -633,7 +671,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
             {/* Canvas Viewport */}
             <div className="flex-1 min-w-0 relative">
               {loadingBars && bars.length === 0 ? (
-                <div className="h-[540px] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+                <div className="h-[380px] md:h-[540px] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400 px-4 text-center">
                   Loading historical OHLCV bars for {symbol}...
                 </div>
               ) : (
@@ -657,7 +695,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                   onAddDrawing={onAddDrawing}
                   onToolComplete={() => setActiveTool('cursor')}
                   isDark={isDark}
-                  height={540}
+                  height={isMobileViewport ? 380 : 540}
                   zoomTrigger={zoomTrigger}
                 />
               )}
@@ -748,35 +786,155 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
               </div>
             )}
 
-            {/* ATR-Based Actionable Trade Levels (Entry, Targets, Stop-Loss) OR Breakout Levels on Hold */}
+            {/* Locked Signal Anchor + Live Target/SL Verification + Record Call */}
             {tradeSignal.stopLoss !== null && tradeSignal.target1 !== null ? (
-              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
-                <div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Entry Ref</div>
-                  <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatPrice(tradeSignal.entryPrice, quote?.currency)}
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                      <Lock className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="truncate">
+                        {tradeSignal.signalAnchorType === 'session_open'
+                          ? 'Session Open Lock'
+                          : 'Signal Trigger Lock'}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {formatSignalTimestamp(tradeSignal.signalTime, timeframe)} ·{' '}
+                      {formatTimeframeShort(timeframe)}
+                    </div>
                   </div>
+
+                  {(() => {
+                    const recKey = buildRecordKey(symbol, timeframe, tradeSignal.signalTime);
+                    const isSaved = recordedSignals.some(
+                      (r) => buildRecordKey(r.symbol, r.timeframe, r.signalTime) === recKey
+                    );
+                    const isIndia =
+                      quote?.market === 'IN' ||
+                      symbol.endsWith('.NS') ||
+                      symbol.endsWith('.BO') ||
+                      symbol.startsWith('^NSE') ||
+                      symbol.startsWith('^BSE');
+                    return (
+                      <button
+                        type="button"
+                        disabled={isSaved || !isDirectionalAction(tradeSignal.action)}
+                        onClick={() => {
+                          if (
+                            tradeSignal.stopLoss === null ||
+                            tradeSignal.target1 === null ||
+                            tradeSignal.target2 === null
+                          ) {
+                            return;
+                          }
+                          onRecordSignal({
+                            symbol,
+                            name: quote?.name ?? symbol,
+                            exchange: quote?.exchange ?? (isIndia ? 'NSE' : 'NASDAQ'),
+                            currency: quote?.currency ?? (isIndia ? 'INR' : 'USD'),
+                            timeframe,
+                            action: tradeSignal.action,
+                            score: tradeSignal.score,
+                            entryPrice: tradeSignal.entryPrice,
+                            stopLoss: tradeSignal.stopLoss,
+                            target1: tradeSignal.target1,
+                            target2: tradeSignal.target2,
+                            signalTime: tradeSignal.signalTime,
+                            anchorType: tradeSignal.signalAnchorType,
+                            source: 'manual',
+                            summaryReason: tradeSignal.summaryReason,
+                            outcome: tradeSignal.outcome,
+                            outcomeTime: tradeSignal.outcomeTime,
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors shrink-0 cursor-pointer disabled:cursor-default ${
+                          isSaved
+                            ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-400 hover:text-blue-600 dark:hover:text-blue-400'
+                        }`}
+                      >
+                        {isSaved ? (
+                          <>
+                            <BookmarkCheck className="h-3 w-3" />
+                            Recorded
+                          </>
+                        ) : (
+                          <>
+                            <Bookmark className="h-3 w-3" />
+                            Record Call
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
                 </div>
-                <div>
-                  <div className="text-[11px] text-red-600 dark:text-red-400">Stop-Loss (ATR)</div>
-                  <div className="font-mono font-medium tabular-nums text-red-600 dark:text-red-400">
-                    {formatPrice(tradeSignal.stopLoss, quote?.currency)}
-                  </div>
+
+                {/* Live Outcome Verification Strip */}
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70">
+                  <span
+                    className={`font-semibold text-[11px] ${
+                      tradeSignal.outcome === 'target2_hit' || tradeSignal.outcome === 'target1_hit'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : tradeSignal.outcome === 'sl_hit'
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-blue-600 dark:text-blue-400'
+                    }`}
+                  >
+                    {tradeSignal.outcome === 'target2_hit'
+                      ? 'Target 2 Hit'
+                      : tradeSignal.outcome === 'target1_hit'
+                        ? 'Target 1 Hit'
+                        : tradeSignal.outcome === 'sl_hit'
+                          ? 'Stop-Loss Hit'
+                          : 'Active Setup'}
+                  </span>
+                  <span
+                    className={`font-mono text-[11px] font-semibold tabular-nums ${
+                      tradeSignal.pnlPercent >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    {formatSignedPercent(tradeSignal.pnlPercent)}
+                  </span>
                 </div>
-                <div>
-                  <div className="text-[11px] text-emerald-600 dark:text-emerald-400">Target 1</div>
-                  <div className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
-                    {formatPrice(tradeSignal.target1, quote?.currency)}
+
+                {/* Fixed Entry / Stop-Loss / Target 1 / Target 2 */}
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Locked Entry
+                    </div>
+                    <div className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatPrice(tradeSignal.entryPrice, quote?.currency)}
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                    Target 2 · R:R {tradeSignal.riskReward}
+                  <div>
+                    <div className="text-[11px] text-red-600 dark:text-red-400">
+                      Fixed Stop-Loss
+                    </div>
+                    <div className="font-mono font-medium tabular-nums text-red-600 dark:text-red-400">
+                      {formatPrice(tradeSignal.stopLoss, quote?.currency)}
+                    </div>
                   </div>
-                  <div className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
-                    {tradeSignal.target2 !== null
-                      ? formatPrice(tradeSignal.target2, quote?.currency)
-                      : '—'}
+                  <div>
+                    <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                      Fixed Target 1
+                    </div>
+                    <div className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {formatPrice(tradeSignal.target1, quote?.currency)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                      Fixed Target 2 · {tradeSignal.riskReward}
+                    </div>
+                    <div className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {tradeSignal.target2 !== null
+                        ? formatPrice(tradeSignal.target2, quote?.currency)
+                        : '—'}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -836,8 +994,86 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
               ))}
             </div>
 
+            {/* Verified Signal Track Record on this Timeframe */}
+            {tradeSignal.signalHistory.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between text-[11px] mb-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    Signal Accuracy ({formatTimeframeShort(timeframe)})
+                  </span>
+                  <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                    {tradeSignal.recentWinRate !== null
+                      ? `${tradeSignal.recentWinRate}% Hit (${tradeSignal.recentTotalCalls} calls)`
+                      : 'Tracking'}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {tradeSignal.signalHistory.slice(0, 5).map((rec, idx) => {
+                    const won = rec.outcome === 'target1_hit' || rec.outcome === 'target2_hit';
+                    const lost = rec.outcome === 'sl_hit';
+                    return (
+                      <div
+                        key={`${rec.time}-${idx}`}
+                        className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-slate-100 dark:border-slate-800/70 last:border-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-semibold ${
+                                rec.type === 'BUY'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-red-600 dark:text-red-400'
+                              }`}
+                            >
+                              {rec.type}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                              {formatSignalTimestamp(rec.time, timeframe)}
+                            </span>
+                          </div>
+                          <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                            E {formatPrice(rec.entryPrice, quote?.currency)} · T1{' '}
+                            {formatPrice(rec.target1, quote?.currency)}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 font-mono tabular-nums">
+                          <div
+                            className={`text-[10px] font-semibold ${
+                              won
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : lost
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-blue-600 dark:text-blue-400'
+                            }`}
+                          >
+                            {rec.outcome === 'target2_hit'
+                              ? 'T2 Hit'
+                              : rec.outcome === 'target1_hit'
+                                ? 'T1 Hit'
+                                : rec.outcome === 'sl_hit'
+                                  ? 'SL Hit'
+                                  : 'Active'}
+                          </div>
+                          <div
+                            className={`text-[10px] ${
+                              rec.pnlPercent >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-red-600 dark:text-red-400'
+                            }`}
+                          >
+                            {formatSignedPercent(rec.pnlPercent)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <p className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] leading-snug text-slate-400 dark:text-slate-500">
-              Computed from live Supertrend, SMA, EMA, RSI, MACD, VWAP, Bollinger Bands &amp; ATR indicators for technical analysis only; not investment advice.
+              Entry, Target &amp; Stop-Loss are locked to the signal origin / session-open candle and graded automatically against subsequent price action. Technical analysis only; not investment advice.
             </p>
           </div>
 

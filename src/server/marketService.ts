@@ -8,7 +8,7 @@ import type {
 } from '../types/market.ts';
 import { CATALOG_BY_SYMBOL, MARKET_CATALOG } from './catalog.ts';
 
-const SYMBOL_REGEX = /^[A-Z0-9^.=_-]{1,15}$/;
+const SYMBOL_REGEX = /^[A-Z0-9^.&=_-]{1,20}$/;
 
 export const TIMEFRAME_MAP: Record<
   TimeframeKey,

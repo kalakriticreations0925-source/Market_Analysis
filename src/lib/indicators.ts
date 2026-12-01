@@ -1,4 +1,11 @@
-import type { IndicatorConfig, OHLCVBar, SignalAction } from '../types/market.ts';
+import type {
+  IndicatorConfig,
+  OHLCVBar,
+  SignalAction,
+  SignalAnchorType,
+  SignalOutcome,
+  VerifiedSignalRecord,
+} from '../types/market.ts';
 
 export interface BollingerResult {
   upper: Array<number | null>;
@@ -54,7 +61,8 @@ export interface TradeSignalAnalysis {
   buyCount: number;
   neutralCount: number;
   sellCount: number;
-  entryPrice: number;
+  entryPrice: number; // Locked to signal origin / session-open candle
+  currentPrice: number; // Live current close
   stopLoss: number | null;
   target1: number | null;
   target2: number | null;
@@ -66,6 +74,14 @@ export interface TradeSignalAnalysis {
   supertrendState: 'Bullish' | 'Bearish' | 'Neutral';
   macdState: 'Bullish' | 'Bearish' | 'Neutral';
   summaryReason: string;
+  signalTime: number; // Unix seconds of locked anchor candle
+  signalAnchorType: SignalAnchorType;
+  outcome: SignalOutcome;
+  outcomeTime: number | null;
+  pnlPercent: number;
+  recentWinRate: number | null;
+  recentTotalCalls: number;
+  signalHistory: VerifiedSignalRecord[];
   factors: SignalFactor[];
   markers: ChartSignalMarker[];
 }
@@ -454,6 +470,180 @@ export function classifyScoreAction(score: number): SignalAction {
   return 'Hold';
 }
 
+function computeBarScore(
+  idx: number,
+  bars: OHLCVBar[],
+  indicators: ComputedIndicators
+): number {
+  if (idx < 1 || idx >= bars.length) return 0;
+  const close = bars[idx].close;
+  let weightedPoints = 0;
+  let maxWeight = 0;
+
+  const stDir = indicators.supertrend.direction[idx];
+  maxWeight += 2.2;
+  if (stDir === 1) weightedPoints += 1.9;
+  else if (stDir === -1) weightedPoints -= 1.9;
+
+  const smaFast = indicators.sma20[idx];
+  const smaSlow = indicators.sma50[idx];
+  maxWeight += 1.8;
+  if (smaFast !== null && smaSlow !== null) {
+    if (close > smaFast && smaFast > smaSlow) weightedPoints += 1.8;
+    else if (close < smaFast && smaFast < smaSlow) weightedPoints -= 1.8;
+    else if (close > smaFast) weightedPoints += 0.8;
+    else if (close < smaFast) weightedPoints -= 0.8;
+  } else if (smaFast !== null) {
+    weightedPoints += close > smaFast ? 1.1 : -1.1;
+  }
+
+  const ema12 = indicators.ema12[idx];
+  const ema26 = indicators.ema26[idx];
+  maxWeight += 1.6;
+  if (ema12 !== null && ema26 !== null) {
+    if (ema12 > ema26) weightedPoints += 1.3;
+    else if (ema12 < ema26) weightedPoints -= 1.3;
+  }
+
+  const rsi = indicators.rsi[idx];
+  maxWeight += 1.5;
+  if (rsi !== null) {
+    if (rsi <= 32) weightedPoints += 1.5;
+    else if (rsi >= 70) weightedPoints -= 1.5;
+    else if (rsi >= 53) weightedPoints += 0.9;
+    else if (rsi <= 45) weightedPoints -= 0.9;
+  }
+
+  const macdHist = indicators.macd.histogram[idx];
+  maxWeight += 1.6;
+  if (macdHist !== null) {
+    if (macdHist > 0) weightedPoints += 1.3;
+    else if (macdHist < 0) weightedPoints -= 1.3;
+  }
+
+  const vwap = indicators.vwap[idx];
+  maxWeight += 1.2;
+  if (vwap !== null && vwap > 0) {
+    const diffPct = ((close - vwap) / vwap) * 100;
+    if (diffPct >= 0.25) weightedPoints += 1.2;
+    else if (diffPct <= -0.25) weightedPoints -= 1.2;
+  }
+
+  const bbUp = indicators.bollinger.upper[idx];
+  const bbMid = indicators.bollinger.middle[idx];
+  const bbLo = indicators.bollinger.lower[idx];
+  maxWeight += 1.0;
+  if (bbUp !== null && bbLo !== null && bbMid !== null && bbUp > bbLo) {
+    const pctB = ((close - bbLo) / (bbUp - bbLo)) * 100;
+    if (pctB <= 18) weightedPoints += 1.0;
+    else if (pctB >= 88) weightedPoints -= 1.0;
+    else weightedPoints += close > bbMid ? 0.35 : -0.35;
+  }
+
+  return Math.max(-100, Math.min(100, Math.round((weightedPoints / Math.max(1, maxWeight)) * 100)));
+}
+
+function findSessionStartIdx(bars: OHLCVBar[], refIdx: number): number | null {
+  if (bars.length < 4 || refIdx <= 0) return null;
+  // Detect intraday cadence (< 12h median gap between recent bars)
+  const sampleStart = Math.max(1, refIdx - 6);
+  let totalGap = 0;
+  let gapCount = 0;
+  for (let i = sampleStart; i <= refIdx; i++) {
+    const gap = bars[i].time - bars[i - 1].time;
+    if (gap > 0 && gap < 12 * 3600) {
+      totalGap += gap;
+      gapCount += 1;
+    }
+  }
+  if (gapCount === 0) return null; // Daily / weekly bars — not intraday
+
+  const avgStep = totalGap / gapCount;
+  const sessionBreakThreshold = Math.max(4 * 3600, avgStep * 8);
+
+  for (let i = refIdx; i >= 1; i--) {
+    const gap = bars[i].time - bars[i - 1].time;
+    if (gap >= sessionBreakThreshold) {
+      return i;
+    }
+  }
+  return 0;
+}
+
+function evaluateTradeOutcome(
+  direction: 'BUY' | 'SELL',
+  entryPrice: number,
+  stopLoss: number,
+  target1: number,
+  target2: number,
+  bars: OHLCVBar[],
+  startIdx: number,
+  endIdx: number
+): { outcome: SignalOutcome; outcomeTime: number | null; pnlPercent: number } {
+  let outcome: SignalOutcome = 'active';
+  let outcomeTime: number | null = null;
+
+  for (let k = startIdx + 1; k <= endIdx; k++) {
+    const bar = bars[k];
+    if (direction === 'BUY') {
+      if (bar.low <= stopLoss && outcome === 'active') {
+        outcome = 'sl_hit';
+        outcomeTime = bar.time;
+        break;
+      }
+      if (bar.high >= target2) {
+        outcome = 'target2_hit';
+        outcomeTime = bar.time;
+        break;
+      }
+      if (bar.high >= target1 && outcome === 'active') {
+        outcome = 'target1_hit';
+        outcomeTime = bar.time;
+      }
+    } else {
+      if (bar.high >= stopLoss && outcome === 'active') {
+        outcome = 'sl_hit';
+        outcomeTime = bar.time;
+        break;
+      }
+      if (bar.low <= target2) {
+        outcome = 'target2_hit';
+        outcomeTime = bar.time;
+        break;
+      }
+      if (bar.low <= target1 && outcome === 'active') {
+        outcome = 'target1_hit';
+        outcomeTime = bar.time;
+      }
+    }
+  }
+
+  const liveClose = bars[endIdx]?.close ?? entryPrice;
+  const refExit =
+    outcome === 'target2_hit'
+      ? target2
+      : outcome === 'sl_hit'
+        ? stopLoss
+        : outcome === 'target1_hit'
+          ? direction === 'BUY'
+            ? Math.max(target1, liveClose)
+            : Math.min(target1, liveClose)
+          : liveClose;
+
+  const rawPct =
+    entryPrice > 0
+      ? direction === 'BUY'
+        ? ((refExit - entryPrice) / entryPrice) * 100
+        : ((entryPrice - refExit) / entryPrice) * 100
+      : 0;
+
+  return {
+    outcome,
+    outcomeTime,
+    pnlPercent: Math.round(rawPct * 100) / 100,
+  };
+}
+
 export function computeBuySellSignal(
   bars: OHLCVBar[],
   indicators: ComputedIndicators,
@@ -461,13 +651,15 @@ export function computeBuySellSignal(
 ): TradeSignalAnalysis {
   const lastIdx = bars.length - 1;
   if (lastIdx < 2) {
+    const px = bars[lastIdx]?.close ?? 0;
     return {
       action: 'Hold',
       score: 0,
       buyCount: 0,
       neutralCount: 0,
       sellCount: 0,
-      entryPrice: bars[lastIdx]?.close ?? 0,
+      entryPrice: px,
+      currentPrice: px,
       stopLoss: null,
       target1: null,
       target2: null,
@@ -479,6 +671,14 @@ export function computeBuySellSignal(
       supertrendState: 'Neutral',
       macdState: 'Neutral',
       summaryReason: 'Awaiting sufficient candle bars for technical consensus.',
+      signalTime: bars[lastIdx]?.time ?? Math.floor(Date.now() / 1000),
+      signalAnchorType: 'latest_close',
+      outcome: 'active',
+      outcomeTime: null,
+      pnlPercent: 0,
+      recentWinRate: null,
+      recentTotalCalls: 0,
+      signalHistory: [],
       factors: [],
       markers: [],
     };
@@ -892,36 +1092,105 @@ export function computeBuySellSignal(
   const supportLevel = Number.isFinite(swingLow) ? roundLevel(swingLow) : null;
   const resistanceLevel = Number.isFinite(swingHigh) ? roundLevel(swingHigh) : null;
 
-  // Volatility-adjusted Entry, Stop-Loss & Targets using ATR(14)
-  const atrRaw = indicators.atr[lastIdx] ?? close * 0.015;
-  const atr = Math.max(close * 0.003, atrRaw);
+  // Lock Entry, Stop-Loss & Targets to the Signal Trigger Candle or Session-Open Candle
+  // so levels stay fixed instead of drifting on every live price tick.
+  const isBuy = action === 'Strong Buy' || action === 'Buy';
+  const isSell = action === 'Strong Sell' || action === 'Sell';
+  const completedIdx = lastIdx >= 2 ? lastIdx - 1 : lastIdx;
+  const sessionStartIdx = findSessionStartIdx(bars, completedIdx);
+
+  let anchorIdx = completedIdx;
+  let signalAnchorType: SignalAnchorType = 'latest_close';
+
+  if (isBuy || isSell) {
+    const targetDir: 'BUY' | 'SELL' = isBuy ? 'BUY' : 'SELL';
+    const minSearchIdx =
+      sessionStartIdx !== null ? sessionStartIdx : Math.max(1, completedIdx - 20);
+
+    // Walk backward from the latest completed bar to find when this directional signal originated
+    let originIdx = completedIdx;
+    for (let j = completedIdx; j >= minSearchIdx; j--) {
+      const barScore = computeBarScore(j, bars, indicators);
+      const barAction = classifyScoreAction(barScore);
+      const matchesDir =
+        targetDir === 'BUY'
+          ? barAction === 'Strong Buy' || barAction === 'Buy'
+          : barAction === 'Strong Sell' || barAction === 'Sell';
+      if (matchesDir) {
+        originIdx = j;
+      } else {
+        break;
+      }
+    }
+
+    anchorIdx = originIdx;
+    signalAnchorType =
+      sessionStartIdx !== null && originIdx === sessionStartIdx
+        ? 'session_open'
+        : 'signal_trigger';
+  } else if (sessionStartIdx !== null) {
+    anchorIdx = sessionStartIdx;
+    signalAnchorType = 'session_open';
+  }
+
+  const anchorBar = bars[anchorIdx] ?? lastBar;
+  const lockedEntry = roundLevel(anchorBar.close);
+  const atrRaw = indicators.atr[anchorIdx] ?? indicators.atr[completedIdx] ?? lockedEntry * 0.015;
+  const atr = Math.max(lockedEntry * 0.003, atrRaw);
 
   let stopLoss: number | null = null;
   let target1: number | null = null;
   let target2: number | null = null;
   let riskReward: string | null = null;
+  let outcome: SignalOutcome = 'active';
+  let outcomeTime: number | null = null;
+  let pnlPercent = 0;
 
-  if (action === 'Strong Buy' || action === 'Buy') {
+  if (isBuy) {
     const risk = atr * 1.5;
-    stopLoss = roundLevel(Math.max(0.01, close - risk));
-    target1 = roundLevel(close + atr * 2.1);
-    target2 = roundLevel(close + atr * 3.3);
+    stopLoss = roundLevel(Math.max(0.01, lockedEntry - risk));
+    target1 = roundLevel(lockedEntry + atr * 2.1);
+    target2 = roundLevel(lockedEntry + atr * 3.3);
     riskReward = '1 : 2.2';
-  } else if (action === 'Strong Sell' || action === 'Sell') {
+
+    const evalRes = evaluateTradeOutcome(
+      'BUY',
+      lockedEntry,
+      stopLoss,
+      target1,
+      target2,
+      bars,
+      anchorIdx,
+      lastIdx
+    );
+    outcome = evalRes.outcome;
+    outcomeTime = evalRes.outcomeTime;
+    pnlPercent = evalRes.pnlPercent;
+  } else if (isSell) {
     const risk = atr * 1.5;
-    stopLoss = roundLevel(close + risk);
-    target1 = roundLevel(Math.max(0.01, close - atr * 2.1));
-    target2 = roundLevel(Math.max(0.01, close - atr * 3.3));
+    stopLoss = roundLevel(lockedEntry + risk);
+    target1 = roundLevel(Math.max(0.01, lockedEntry - atr * 2.1));
+    target2 = roundLevel(Math.max(0.01, lockedEntry - atr * 3.3));
     riskReward = '1 : 2.2';
+
+    const evalRes = evaluateTradeOutcome(
+      'SELL',
+      lockedEntry,
+      stopLoss,
+      target1,
+      target2,
+      bars,
+      anchorIdx,
+      lastIdx
+    );
+    outcome = evalRes.outcome;
+    outcomeTime = evalRes.outcomeTime;
+    pnlPercent = evalRes.pnlPercent;
   }
 
   // Primary human-readable summary reason
   const matchingFactors = factors.filter((f) =>
-    action === 'Strong Buy' || action === 'Buy'
-      ? f.vote === 'Buy'
-      : action === 'Strong Sell' || action === 'Sell'
-        ? f.vote === 'Sell'
-        : true
+    isBuy ? f.vote === 'Buy' : isSell ? f.vote === 'Sell' : true
   );
   const summaryReason =
     matchingFactors[0]?.reason ??
@@ -999,13 +1268,72 @@ export function computeBuySellSignal(
     }
   }
 
+  // Grade recent historical signals on this timeframe so users can verify accuracy objectively
+  const signalHistory: VerifiedSignalRecord[] = [];
+  const recentMarkers = markers.slice(-10);
+  for (let m = 0; m < recentMarkers.length; m++) {
+    const mk = recentMarkers[m];
+    const nextMk = recentMarkers[m + 1];
+    const endEvalIdx = nextMk ? Math.min(lastIdx, nextMk.index) : lastIdx;
+    const mkClose = roundLevel(bars[mk.index].close);
+    const mkAtrRaw = indicators.atr[mk.index] ?? mkClose * 0.015;
+    const mkAtr = Math.max(mkClose * 0.003, mkAtrRaw);
+
+    const mkSl =
+      mk.type === 'BUY'
+        ? roundLevel(Math.max(0.01, mkClose - mkAtr * 1.5))
+        : roundLevel(mkClose + mkAtr * 1.5);
+    const mkT1 =
+      mk.type === 'BUY'
+        ? roundLevel(mkClose + mkAtr * 2.1)
+        : roundLevel(Math.max(0.01, mkClose - mkAtr * 2.1));
+    const mkT2 =
+      mk.type === 'BUY'
+        ? roundLevel(mkClose + mkAtr * 3.3)
+        : roundLevel(Math.max(0.01, mkClose - mkAtr * 3.3));
+
+    const graded = evaluateTradeOutcome(
+      mk.type,
+      mkClose,
+      mkSl,
+      mkT1,
+      mkT2,
+      bars,
+      mk.index,
+      endEvalIdx
+    );
+
+    signalHistory.push({
+      time: mk.time,
+      type: mk.type,
+      reason: mk.reason,
+      entryPrice: mkClose,
+      stopLoss: mkSl,
+      target1: mkT1,
+      target2: mkT2,
+      outcome: graded.outcome,
+      outcomeTime: graded.outcomeTime,
+      pnlPercent: graded.pnlPercent,
+    });
+  }
+
+  const resolvedHistory = signalHistory.filter((h) => h.outcome !== 'active');
+  const wonHistory = resolvedHistory.filter(
+    (h) => h.outcome === 'target1_hit' || h.outcome === 'target2_hit'
+  );
+  const recentWinRate =
+    resolvedHistory.length > 0
+      ? Math.round((wonHistory.length / resolvedHistory.length) * 100)
+      : null;
+
   return {
     action,
     score: normalizedScore,
     buyCount,
     neutralCount,
     sellCount,
-    entryPrice: roundLevel(close),
+    entryPrice: lockedEntry,
+    currentPrice: roundLevel(close),
     stopLoss,
     target1,
     target2,
@@ -1017,6 +1345,14 @@ export function computeBuySellSignal(
     supertrendState,
     macdState,
     summaryReason,
+    signalTime: anchorBar.time,
+    signalAnchorType,
+    outcome,
+    outcomeTime,
+    pnlPercent,
+    recentWinRate,
+    recentTotalCalls: resolvedHistory.length,
+    signalHistory: signalHistory.reverse(),
     factors,
     markers,
   };

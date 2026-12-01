@@ -52,6 +52,7 @@ interface MarketOverviewProps {
   marketNews: NewsResponse | null;
   onSelectSymbol: (symbol: string) => void;
   onOpenChartStudio: (symbol: string) => void;
+  onOpenOptions: (symbol: string) => void;
   onOpenSignalsTab: () => void;
   onOpenNewsTab: () => void;
   onOpenScreener: () => void;
@@ -79,6 +80,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
   marketNews,
   onSelectSymbol,
   onOpenChartStudio,
+  onOpenOptions,
   onOpenSignalsTab,
   onOpenNewsTab,
   onOpenScreener,
@@ -198,12 +200,12 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 overflow-hidden">
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
           {visibleIndices.length === 0
             ? Array.from({ length: 4 }).map((_, idx) => (
-                <div key={idx} className="p-4 animate-pulse">
+                <div key={idx} className="p-3 sm:p-4 bg-white dark:bg-slate-900 animate-pulse">
                   <div className="h-3 w-20 bg-slate-200 dark:bg-slate-800 rounded" />
-                  <div className="mt-2 h-6 w-28 bg-slate-200 dark:bg-slate-800 rounded" />
+                  <div className="mt-2 h-6 w-24 bg-slate-200 dark:bg-slate-800 rounded" />
                 </div>
               ))
             : visibleIndices.map((idxQuote) => {
@@ -214,30 +216,33 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                     key={idxQuote.symbol}
                     type="button"
                     onClick={() => onSelectSymbol(idxQuote.symbol)}
-                    className={`p-4 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 ${
-                      isSelected ? 'bg-blue-50/50 dark:bg-blue-950/25' : ''
+                    className={`p-3 sm:p-4 text-left flex items-center justify-between gap-2 sm:gap-3 transition-colors cursor-pointer bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${
+                      isSelected ? 'bg-blue-50/60 dark:bg-blue-950/35' : ''
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
                         {getDisplayTicker(idxQuote.symbol)}
                       </div>
-                      <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                      <div className="mt-0.5 sm:mt-1 text-base sm:text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-50 truncate">
                         {formatPlainNumber(idxQuote.price, 2)}
                       </div>
                       <div
-                        className={`mt-0.5 inline-flex items-center gap-1 text-xs font-mono font-medium tabular-nums ${
+                        className={`mt-0.5 inline-flex items-center gap-1 text-[11px] sm:text-xs font-mono font-medium tabular-nums ${
                           pos
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : 'text-red-600 dark:text-red-400'
                         }`}
                       >
                         {pos ? (
-                          <TrendingUp className="h-3 w-3" aria-hidden="true" />
+                          <TrendingUp className="h-3 w-3 shrink-0" aria-hidden="true" />
                         ) : (
-                          <TrendingDown className="h-3 w-3" aria-hidden="true" />
+                          <TrendingDown className="h-3 w-3 shrink-0" aria-hidden="true" />
                         )}
-                        {formatSignedDelta(idxQuote.change)} ({formatSignedPercent(idxQuote.changePercent)})
+                        <span className="sm:hidden">{formatSignedPercent(idxQuote.changePercent)}</span>
+                        <span className="hidden sm:inline">
+                          {formatSignedDelta(idxQuote.change)} ({formatSignedPercent(idxQuote.changePercent)})
+                        </span>
                       </div>
                     </div>
 
@@ -246,7 +251,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                       positive={pos}
                       width={76}
                       height={30}
-                      className="shrink-0"
+                      className="hidden sm:block shrink-0"
                     />
                   </button>
                 );
@@ -258,13 +263,13 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Featured Live Instrument Chart */}
         <div className="lg:col-span-8 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg flex flex-col overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-baseline gap-2.5">
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-50 font-display">
+          <div className="px-3.5 sm:px-5 py-3 sm:py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2 min-w-0">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-50 font-display shrink-0">
                   {getDisplayTicker(selectedSymbol)}
                 </h2>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
+                <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
                   {selectedQuote?.name ?? selectedSymbol}
                 </span>
               </div>
@@ -292,8 +297,8 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 shrink-0">
                 {(
                   [
                     ['5m', '5m'],
@@ -311,7 +316,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                       key={tf}
                       type="button"
                       onClick={() => onTimeframeChange(tf)}
-                      className={`px-2 py-1 text-xs font-mono rounded transition-colors cursor-pointer ${
+                      className={`px-2 py-1 text-xs font-mono rounded transition-colors whitespace-nowrap cursor-pointer ${
                         active
                           ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -323,7 +328,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                 })}
               </div>
 
-              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 shrink-0">
                 {(
                   [
                     ['candlestick', 'Candles'],
@@ -335,7 +340,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                     key={ct}
                     type="button"
                     onClick={() => onChartTypeChange(ct)}
-                    className={`px-2 py-1 text-xs rounded transition-colors cursor-pointer ${
+                    className={`px-2 py-1 text-xs rounded transition-colors whitespace-nowrap cursor-pointer ${
                       chartType === ct
                         ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -349,17 +354,18 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenChartStudio(selectedSymbol)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LineChart className="h-3.5 w-3.5" />
-                Open Chart Studio
+                <span className="sm:hidden">Studio</span>
+                <span className="hidden sm:inline">Open Chart Studio</span>
               </button>
             </div>
           </div>
 
           {/* Live Technical Buy / Sell Signal Strip */}
           {tradeSignal.factors.length > 0 && (
-            <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="px-3.5 sm:px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-slate-500 dark:text-slate-400">
                   Technical Signal ({timeframe === '6M' ? 'Day' : timeframe}):
@@ -456,7 +462,7 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
 
           {/* Key Market Fundamentals Strip */}
           {selectedQuote && (
-            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4 text-xs">
+            <div className="px-3.5 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 md:grid-cols-6 gap-3 sm:gap-4 text-xs">
               <div>
                 <div className="text-slate-500 dark:text-slate-400">Open</div>
                 <div className="mt-0.5 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
@@ -600,9 +606,9 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
         </div>
       </section>
 
-      {/* 3. High-Density Tracked Watchlist Table */}
+      {/* 3. High-Density Tracked Watchlist Table (Desktop) + Card List (Mobile) */}
       <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-3.5 sm:px-5 py-3 sm:py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50 font-display">
               Real-Time Tracked Securities ({watchlistQuotes.length})
@@ -612,29 +618,161 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="relative">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-initial">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={tableQuery}
                 onChange={(e) => setTableQuery(e.target.value)}
                 placeholder="Filter watchlist..."
-                className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full sm:w-44 pl-8 pr-3 py-2 sm:py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
 
             <button
               type="button"
               onClick={onOpenScreener}
-              className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap cursor-pointer"
+              className="px-3 py-2 sm:py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Browse All Markets
+              <span className="sm:hidden">Screener</span>
+              <span className="hidden sm:inline">Browse All Markets</span>
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Watchlist Cards (< md) */}
+        <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
+          {sortedWatchlist.length === 0 ? (
+            <div className="py-8 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+              {watchlistQuotes.length === 0
+                ? 'Your watchlist is empty. Browse the Screener or search above to track stocks and indices.'
+                : 'No tracked symbols match your filter.'}
+            </div>
+          ) : (
+            sortedWatchlist.map((q) => {
+              const pos = q.change >= 0;
+              const isSelected = q.symbol === selectedSymbol;
+              const sig = signalsBySymbol.get(q.symbol);
+              const isBuy = sig && (sig.action === 'Strong Buy' || sig.action === 'Buy');
+              const isSell = sig && (sig.action === 'Strong Sell' || sig.action === 'Sell');
+
+              return (
+                <div
+                  key={q.symbol}
+                  onClick={() => onSelectSymbol(q.symbol)}
+                  className={`p-3.5 transition-colors cursor-pointer ${
+                    isSelected ? 'bg-blue-50/50 dark:bg-blue-950/25' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {getDisplayTicker(q.symbol)}
+                        </span>
+                        <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                          {q.exchange}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {q.name}
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 font-mono tabular-nums">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {formatPrice(q.price, q.currency)}
+                      </div>
+                      <div
+                        className={`inline-flex items-center justify-end gap-0.5 text-xs font-medium ${
+                          pos
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {pos ? (
+                          <TrendingUp className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <TrendingDown className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {formatSignedPercent(q.changePercent)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="min-w-0">
+                      {sig ? (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span
+                            className={`inline-flex items-center gap-1 font-semibold ${
+                              isBuy
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : isSell
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {sig.action}
+                          </span>
+                          {sig.target1 !== null && sig.stopLoss !== null && (
+                            <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                              {sig.outcome === 'target2_hit'
+                                ? 'T2 Hit'
+                                : sig.outcome === 'target1_hit'
+                                  ? 'T1 Hit'
+                                  : sig.outcome === 'sl_hit'
+                                    ? 'SL Hit'
+                                    : `T ${formatPlainNumber(sig.target1, sig.target1 >= 1000 ? 0 : 1)} · SL ${formatPlainNumber(sig.stopLoss, sig.stopLoss >= 1000 ? 0 : 1)}`}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] font-mono text-slate-400">
+                          Vol {formatCompactNumber(q.volume)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(q.assetClass === 'equity' || q.assetClass === 'index') && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenOptions(q.symbol)}
+                          className="px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Options
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenChartStudio(q.symbol)}
+                        className="px-2.5 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer"
+                      >
+                        Chart
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveFromWatchlist(q.symbol)}
+                        aria-label={`Remove ${q.symbol} from watchlist`}
+                        className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-md cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Watchlist Table (md+) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -787,8 +925,21 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                               </span>
                               {sig.target1 !== null && sig.stopLoss !== null && (
                                 <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-                                  T {formatPlainNumber(sig.target1, sig.target1 >= 1000 ? 0 : 1)} · SL{' '}
-                                  {formatPlainNumber(sig.stopLoss, sig.stopLoss >= 1000 ? 0 : 1)}
+                                  {sig.outcome === 'target2_hit' || sig.outcome === 'target1_hit' ? (
+                                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                      {sig.outcome === 'target2_hit' ? 'T2 Hit' : 'T1 Hit'} (
+                                      {formatSignedPercent(sig.pnlPercent)})
+                                    </span>
+                                  ) : sig.outcome === 'sl_hit' ? (
+                                    <span className="text-red-600 dark:text-red-400 font-semibold">
+                                      SL Hit ({formatSignedPercent(sig.pnlPercent)})
+                                    </span>
+                                  ) : (
+                                    <>
+                                      T {formatPlainNumber(sig.target1, sig.target1 >= 1000 ? 0 : 1)} · SL{' '}
+                                      {formatPlainNumber(sig.stopLoss, sig.stopLoss >= 1000 ? 0 : 1)}
+                                    </>
+                                  )}
                                 </span>
                               )}
                             </div>
@@ -816,7 +967,16 @@ export const MarketOverview: React.FC<MarketOverviewProps> = ({
                         className="py-2 px-4 text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex items-center gap-2.5">
+                          {(q.assetClass === 'equity' || q.assetClass === 'index') && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenOptions(q.symbol)}
+                              className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:underline cursor-pointer"
+                            >
+                              Options
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onOpenChartStudio(q.symbol)}

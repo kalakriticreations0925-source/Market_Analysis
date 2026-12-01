@@ -142,6 +142,9 @@ export function getDisplayTicker(symbol: string): string {
   if (symbol === '^NSEI') return 'NIFTY 50';
   if (symbol === '^BSESN') return 'SENSEX';
   if (symbol === '^NSEBANK') return 'NIFTY BANK';
+  if (symbol === '^CNXFIN' || symbol === 'FINNIFTY') return 'FINNIFTY';
+  if (symbol === '^NSEMDCP50' || symbol === 'MIDCPNIFTY') return 'MIDCPNIFTY';
+  if (symbol === 'BANKEX') return 'BANKEX';
   if (symbol === '^CNXIT') return 'NIFTY IT';
   if (symbol === '^INDIAVIX') return 'INDIA VIX';
   if (symbol === '^N225') return 'NIKKEI 225';

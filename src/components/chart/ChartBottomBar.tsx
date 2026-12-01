@@ -80,10 +80,10 @@ export const ChartBottomBar: React.FC<ChartBottomBarProps> = ({
   }, [market]);
 
   return (
-    <div className="px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-2 text-xs select-none">
-      {/* Left: Intraday Candle Intervals + TradingView Range Bar */}
-      <div className="flex flex-wrap items-center gap-1">
-        <div className="flex items-center gap-0.5" role="group" aria-label="Intraday intervals">
+    <div className="px-2.5 sm:px-3 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90 flex items-center justify-between gap-2 text-xs select-none">
+      {/* Left: Intraday Candle Intervals + TradingView Range Bar (horizontally scrollable on mobile) */}
+      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
+        <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Intraday intervals">
           {INTRADAY_INTERVALS.map((item) => {
             const active = timeframe === item.key;
             return (
@@ -91,7 +91,7 @@ export const ChartBottomBar: React.FC<ChartBottomBarProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => onTimeframeChange(item.key)}
-                className={`px-2 py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-1.5 sm:py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-blue-600 text-white'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
@@ -108,7 +108,7 @@ export const ChartBottomBar: React.FC<ChartBottomBarProps> = ({
           aria-hidden="true"
         />
 
-        <div className="flex items-center gap-0.5" role="group" aria-label="Chart time ranges">
+        <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Chart time ranges">
           {RANGE_PRESETS.map((item) => {
             const active = timeframe === item.key;
             return (
@@ -117,7 +117,7 @@ export const ChartBottomBar: React.FC<ChartBottomBarProps> = ({
                 type="button"
                 title={item.title}
                 onClick={() => onTimeframeChange(item.key)}
-                className={`px-2 py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-1.5 sm:py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
@@ -131,25 +131,25 @@ export const ChartBottomBar: React.FC<ChartBottomBarProps> = ({
       </div>
 
       {/* Right: Bar Resolution, Exchange Clock, Auto Scale */}
-      <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-        <span className="hidden sm:inline">{getResolutionLabel(timeframe)}</span>
+      <div className="flex items-center gap-2 sm:gap-3 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 shrink-0 pl-1">
+        <span className="hidden md:inline">{getResolutionLabel(timeframe)}</span>
         {clockText && (
           <>
-            <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
+            <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
               |
             </span>
-            <span>{clockText}</span>
+            <span className="hidden sm:inline">{clockText}</span>
           </>
         )}
         {onResetZoom && (
           <>
-            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+            <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
               |
             </span>
             <button
               type="button"
               onClick={onResetZoom}
-              className="font-sans font-medium text-xs text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+              className="font-sans font-medium text-xs px-1.5 py-1 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
             >
               Auto
             </button>

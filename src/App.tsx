@@ -27,6 +27,7 @@ import type {
   MarketRegion,
   NewsResponse,
   OHLCVBar,
+  RecordedSignalEntry,
   StockQuote,
   TimeframeKey,
 } from './types/market.ts';
@@ -35,6 +36,15 @@ import {
   formatSignedPercent,
   getDisplayTicker,
 } from './lib/format.ts';
+import {
+  buildRecordKey,
+  evaluateRecordedEntryLive,
+  formatTimeframeShort,
+  getLocalSessionDate,
+  isDirectionalAction,
+  loadRecordedSignals,
+  saveRecordedSignals,
+} from './lib/signalLedger.ts';
 import { MarketOverview } from './components/overview/MarketOverview.tsx';
 import { ChartStudio } from './components/chart/ChartStudio.tsx';
 import { SignalsScannerView } from './components/signals/SignalsScannerView.tsx';
@@ -147,6 +157,9 @@ export default function App() {
   const [loadingNews, setLoadingNews] = useState<boolean>(false);
   const [batchSignals, setBatchSignals] = useState<BatchSignalItem[]>([]);
   const [loadingSignals, setLoadingSignals] = useState<boolean>(false);
+  const [recordedSignals, setRecordedSignals] = useState<RecordedSignalEntry[]>(() =>
+    loadRecordedSignals()
+  );
 
   const [streamPaused, setStreamPaused] = useState<boolean>(false);
   const [streamStatus, setStreamStatus] = useState<'connected' | 'reconnecting' | 'paused'>(
@@ -200,6 +213,10 @@ export default function App() {
       // ignore
     }
   }, [marketRegion]);
+
+  useEffect(() => {
+    saveRecordedSignals(recordedSignals);
+  }, [recordedSignals]);
 
   // Keyboard shortcut '/' to open search
   useEffect(() => {
@@ -438,6 +455,155 @@ export default function App() {
     return map;
   }, [batchSignals]);
 
+  // Auto-record first session analysis per (symbol + timeframe + sessionDate) so Market Open / Signal Trigger
+  // levels are permanently captured and can be verified later in the day without shifting.
+  useEffect(() => {
+    if (batchSignals.length === 0) return;
+
+    setRecordedSignals((prev) => {
+      const existingKeys = new Set(
+        prev.map((e) => buildRecordKey(e.symbol, e.timeframe, e.signalTime))
+      );
+      const existingAutoSessionKeys = new Set(
+        prev
+          .filter((e) => e.source === 'auto_open')
+          .map((e) => `${e.symbol}::${formatTimeframeShort(e.timeframe)}::${e.sessionDate}`)
+      );
+
+      const additions: RecordedSignalEntry[] = [];
+      for (const sig of batchSignals) {
+        if (
+          !isDirectionalAction(sig.action) ||
+          sig.stopLoss === null ||
+          sig.target1 === null ||
+          sig.target2 === null
+        ) {
+          continue;
+        }
+        const sessionDate = getLocalSessionDate(sig.signalTime);
+        const recKey = buildRecordKey(sig.symbol, sig.timeframe, sig.signalTime);
+        const autoKey = `${sig.symbol}::${formatTimeframeShort(sig.timeframe)}::${sessionDate}`;
+        if (existingKeys.has(recKey) || existingAutoSessionKeys.has(autoKey)) {
+          continue;
+        }
+
+        const q = quotesMap.get(sig.symbol);
+        const isIndia =
+          q?.market === 'IN' ||
+          sig.symbol.endsWith('.NS') ||
+          sig.symbol.endsWith('.BO') ||
+          sig.symbol.startsWith('^NSE') ||
+          sig.symbol.startsWith('^BSE');
+
+        existingKeys.add(recKey);
+        existingAutoSessionKeys.add(autoKey);
+        additions.push({
+          id: `rec-${sig.symbol}-${formatTimeframeShort(sig.timeframe)}-${sig.signalTime}`,
+          symbol: sig.symbol,
+          name: q?.name ?? sig.symbol,
+          exchange: q?.exchange ?? (isIndia ? 'NSE' : 'NASDAQ'),
+          currency: q?.currency ?? (isIndia ? 'INR' : 'USD'),
+          timeframe: sig.timeframe,
+          action: sig.action,
+          score: sig.score,
+          entryPrice: sig.entryPrice,
+          stopLoss: sig.stopLoss,
+          target1: sig.target1,
+          target2: sig.target2,
+          signalTime: sig.signalTime,
+          recordedAt: Date.now(),
+          sessionDate,
+          anchorType: sig.signalAnchorType,
+          source: 'auto_open',
+          summaryReason: sig.summaryReason,
+          outcome: sig.outcome,
+          outcomeTime: sig.outcomeTime,
+          highestSeen: Math.max(sig.entryPrice, sig.currentPrice, q?.price ?? sig.currentPrice),
+          lowestSeen: Math.min(sig.entryPrice, sig.currentPrice, q?.price ?? sig.currentPrice),
+        });
+      }
+
+      if (additions.length === 0) return prev;
+      return [...additions, ...prev].slice(0, 120);
+    });
+  }, [batchSignals, quotesMap]);
+
+  // Continuously grade active recorded calls against live quote ticks (NEVER alters locked Entry/Target/SL)
+  useEffect(() => {
+    if (quotesMap.size === 0) return;
+
+    setRecordedSignals((prev) => {
+      let changed = false;
+      const next = prev.map((entry) => {
+        if (entry.outcome === 'sl_hit' || entry.outcome === 'target2_hit') {
+          return entry;
+        }
+        const q = quotesMap.get(entry.symbol);
+        if (!q) return entry;
+
+        const graded = evaluateRecordedEntryLive(entry, q);
+        if (
+          graded.outcome !== entry.outcome ||
+          graded.highestSeen !== entry.highestSeen ||
+          graded.lowestSeen !== entry.lowestSeen
+        ) {
+          changed = true;
+          return {
+            ...entry,
+            outcome: graded.outcome,
+            outcomeTime:
+              graded.outcome !== entry.outcome && graded.outcome !== 'active'
+                ? Math.floor(Date.now() / 1000)
+                : entry.outcomeTime,
+            highestSeen: graded.highestSeen,
+            lowestSeen: graded.lowestSeen,
+          };
+        }
+        return entry;
+      });
+
+      return changed ? next : prev;
+    });
+  }, [quotesMap]);
+
+  const handleRecordSignal = useCallback(
+    (
+      payload: Omit<
+        RecordedSignalEntry,
+        'id' | 'recordedAt' | 'sessionDate' | 'highestSeen' | 'lowestSeen'
+      >
+    ) => {
+      setRecordedSignals((prev) => {
+        const key = buildRecordKey(payload.symbol, payload.timeframe, payload.signalTime);
+        if (
+          prev.some((e) => buildRecordKey(e.symbol, e.timeframe, e.signalTime) === key)
+        ) {
+          return prev;
+        }
+        const q = quotesMap.get(payload.symbol);
+        const livePx = q?.price ?? payload.entryPrice;
+        const entry: RecordedSignalEntry = {
+          ...payload,
+          id: `manual-${payload.symbol}-${formatTimeframeShort(payload.timeframe)}-${Date.now()}`,
+          recordedAt: Date.now(),
+          sessionDate: getLocalSessionDate(payload.signalTime),
+          highestSeen: Math.max(payload.entryPrice, livePx),
+          lowestSeen: Math.min(payload.entryPrice, livePx),
+        };
+        return [entry, ...prev].slice(0, 120);
+      });
+    },
+    [quotesMap]
+  );
+
+  const handleDeleteRecordedSignal = useCallback((id: string) => {
+    setRecordedSignals((prev) => prev.filter((e) => e.id !== id));
+  }, []);
+
+  const handleClearRecordedSignals = useCallback(() => {
+    setRecordedSignals([]);
+  }, []);
+
   // Watchlist & Drawing Handlers
   const handleToggleTrack = useCallback((symbol: string) => {
     setTrackedSymbols((prev) =>
@@ -541,20 +707,23 @@ export default function App() {
   const navItems: Array<{
     id: ActiveTab;
     label: string;
+    mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'charts', label: 'Chart Studio', icon: CandlestickChart },
-    { id: 'signals', label: 'Buy/Sell Signals', icon: Activity },
-    { id: 'options', label: 'Option Chain', icon: Layers },
-    { id: 'news', label: 'News & Sentiment', icon: Newspaper },
-    { id: 'screener', label: 'Market Screener', icon: Compass },
+    { id: 'overview', label: 'Overview', mobileLabel: 'Overview', icon: LayoutDashboard },
+    { id: 'charts', label: 'Chart Studio', mobileLabel: 'Chart', icon: CandlestickChart },
+    { id: 'signals', label: 'Buy/Sell Signals', mobileLabel: 'Signals', icon: Activity },
+    { id: 'options', label: 'Option Chain', mobileLabel: 'Options', icon: Layers },
+    { id: 'news', label: 'News & Sentiment', mobileLabel: 'News', icon: Newspaper },
+    { id: 'screener', label: 'Market Screener', mobileLabel: 'Screener', icon: Compass },
   ];
+
+  const mobileBottomNavItems = navItems.filter((item) => item.id !== 'screener');
 
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label ?? 'Overview';
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 pb-safe">
       {/* Brand Wordmark */}
       <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <button
@@ -571,9 +740,9 @@ export default function App() {
           type="button"
           onClick={() => setMobileMenuOpen(false)}
           aria-label="Close sidebar"
-          className="lg:hidden p-1 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+          className="lg:hidden p-2 -mr-2 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
         >
-          <X className="h-4 w-4" />
+          <X className="h-5 w-5" />
         </button>
       </div>
 
@@ -590,7 +759,7 @@ export default function App() {
                 setActiveTab(item.id);
                 setMobileMenuOpen(false);
               }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 lg:py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 active
                   ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
@@ -612,8 +781,11 @@ export default function App() {
             </span>
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setSearchOpen(true);
+              }}
+              className="inline-flex items-center gap-1 py-1 px-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
             >
               <Plus className="h-3 w-3" />
               Add
@@ -773,34 +945,34 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar (3-Zone SaaS Dashboard Contract) */}
-        <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-6">
+        <header className="sticky top-0 z-20 h-12 sm:h-14 px-3 sm:px-6 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 sm:gap-6">
           {/* Zone 1: Contextual Breadcrumb */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="lg:hidden p-1.5 -ml-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Open navigation menu and watchlist"
+              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center -ml-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Menu className="h-5 w-5" />
             </button>
 
-            <div className="flex items-center gap-2 text-sm min-w-0 truncate">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 truncate">
               <span className="font-semibold text-slate-900 dark:text-slate-50 font-display whitespace-nowrap lg:hidden">
-                Meridian Markets
+                Meridian
               </span>
               <span className="text-slate-300 dark:text-slate-700 lg:hidden">/</span>
-              <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              <span className="hidden sm:inline text-slate-500 dark:text-slate-400 whitespace-nowrap">
                 {activeNavLabel}
               </span>
-              <span className="text-slate-300 dark:text-slate-700">/</span>
-              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">/</span>
+              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {getDisplayTicker(selectedSymbol)}
               </span>
             </div>
           </div>
 
-          {/* Zone 2: Quick Symbol Search Trigger */}
+          {/* Zone 2: Quick Symbol Search Trigger (Tablet & Desktop) */}
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
@@ -815,21 +987,30 @@ export default function App() {
             </kbd>
           </button>
 
-          {/* Zone 3: Primary Action */}
-          <div className="shrink-0">
+          {/* Zone 3: Mobile Search + Primary Action */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Search symbols"
+              className="sm:hidden min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 min-h-[38px] sm:min-h-0 py-1.5 sm:py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              Track Symbol
+              <span className="sm:hidden">Track</span>
+              <span className="hidden sm:inline">Track Symbol</span>
             </button>
           </div>
         </header>
 
         {/* Active Workspace Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-3 py-3 sm:p-6 pb-20 lg:pb-6 max-w-[1440px] w-full mx-auto">
           {activeTab === 'overview' && (
             <MarketOverview
               usIndices={usIndexQuotes}
@@ -849,6 +1030,7 @@ export default function App() {
               marketNews={marketNews}
               onSelectSymbol={setSelectedSymbol}
               onOpenChartStudio={handleOpenChart}
+              onOpenOptions={handleOpenOptions}
               onOpenSignalsTab={() => setActiveTab('signals')}
               onOpenNewsTab={() => setActiveTab('news')}
               onOpenScreener={() => setActiveTab('screener')}
@@ -882,6 +1064,8 @@ export default function App() {
                 setActiveTab('news');
               }}
               onOpenOptions={handleOpenOptions}
+              recordedSignals={recordedSignals}
+              onRecordSignal={handleRecordSignal}
               isDark={isDark}
             />
           )}
@@ -895,6 +1079,10 @@ export default function App() {
               marketRegion={marketRegion}
               onMarketRegionChange={setMarketRegion}
               quotesBySymbol={quotesMap}
+              recordedSignals={recordedSignals}
+              onRecordSignal={handleRecordSignal}
+              onDeleteRecordedSignal={handleDeleteRecordedSignal}
+              onClearRecordedSignals={handleClearRecordedSignals}
               onRefresh={fetchBatchSignals}
               onOpenChart={handleOpenChart}
             />
@@ -940,10 +1128,41 @@ export default function App() {
               marketRegion={marketRegion}
               onToggleTrack={handleToggleTrack}
               onOpenChart={handleOpenChart}
+              onOpenOptions={handleOpenOptions}
             />
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom Tab Bar (Thumb-Zone Navigation) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-t border-slate-200 dark:border-slate-800 pb-safe"
+      >
+        <div className="grid grid-cols-5 h-14">
+          {mobileBottomNavItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                  active
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-4.5 w-4.5" />
+                <span className="text-[10px] font-medium leading-none whitespace-nowrap">
+                  {item.mobileLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Global Search & Add Symbol Modal */}
       <SymbolSearchModal
@@ -952,6 +1171,7 @@ export default function App() {
         trackedSymbols={trackedSymbols}
         onToggleTrack={handleToggleTrack}
         onSelectForChart={handleOpenChart}
+        onSelectForOptions={handleOpenOptions}
       />
     </div>
   );

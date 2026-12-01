@@ -92,7 +92,11 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
   const isPanningRef = useRef(false);
   const panStartXRef = useRef(0);
+  const panStartYRef = useRef(0);
   const panStartRangeRef = useRef<{ start: number; end: number }>({ start: 0, end: 1 });
+  const touchModeRef = useRef<'none' | 'pan' | 'pinch' | 'vertical'>('none');
+  const pinchStartDistRef = useRef(0);
+  const pinchStartRangeRef = useRef<{ start: number; end: number }>({ start: 0, end: 1 });
   const prevSymbolTfRef = useRef<string>('');
 
   // Reset visible window whenever symbol or timeframe changes
@@ -147,13 +151,26 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     if (!el) return;
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const w = Math.max(280, Math.floor(entry.contentRect.width));
+        const w = Math.max(240, Math.floor(entry.contentRect.width));
         setSize({ width: w, height });
       }
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, [height]);
+
+  // Prevent browser pinch-zoom or horizontal swipe-back while actively panning/pinching on canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onNativeTouchMove = (ev: TouchEvent) => {
+      if (ev.touches.length === 2 || touchModeRef.current === 'pan' || activeTool !== 'cursor') {
+        ev.preventDefault();
+      }
+    };
+    canvas.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    return () => canvas.removeEventListener('touchmove', onNativeTouchMove);
+  }, [activeTool]);
 
   // Compute pane geometry
   const layout = useMemo(() => {
@@ -1139,19 +1156,21 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     yToPrice,
   ]);
 
-  // Mouse Interactions (Pan, Zoom, Drawing Placement)
-  const getCanvasCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // Mouse & Touch Interactions (Pan, Pinch-Zoom, Crosshair, Drawing Placement)
+  const getCoordsFromClient = (clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      x: clientX - rect.left,
+      y: clientY - rect.top,
     };
   };
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const getCanvasCoords = (e: React.MouseEvent<HTMLCanvasElement>) =>
+    getCoordsFromClient(e.clientX, e.clientY);
+
+  const placeDrawingOrStartPan = (pos: { x: number; y: number }, isTouch: boolean) => {
     if (bars.length === 0) return;
-    const pos = getCanvasCoords(e);
     if (pos.x > layout.plotWidth || pos.y > layout.mainBottom) return;
 
     const idx = xToIndex(pos.x);
@@ -1166,7 +1185,11 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     if (activeTool === 'cursor') {
       isPanningRef.current = true;
       panStartXRef.current = pos.x;
+      panStartYRef.current = pos.y;
       panStartRangeRef.current = { ...viewRange };
+      if (isTouch) {
+        setHoverPos(pos);
+      }
       return;
     }
 
@@ -1185,7 +1208,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     if (activeTool === 'note') {
       setNoteModal({
         point: clickedPoint,
-        x: Math.min(layout.plotWidth - 220, Math.max(12, pos.x)),
+        x: Math.min(Math.max(8, size.width - 236), Math.max(8, pos.x)),
         y: Math.min(layout.mainBottom - 84, Math.max(38, pos.y)),
         text: '',
       });
@@ -1213,6 +1236,10 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     }
   };
 
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    placeDrawingOrStartPan(getCanvasCoords(e), false);
+  };
+
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const pos = getCanvasCoords(e);
     setHoverPos(pos);
@@ -1238,6 +1265,91 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const handleMouseLeave = () => {
     isPanningRef.current = false;
     setHoverPos(null);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (bars.length === 0) return;
+    if (e.touches.length === 2) {
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      touchModeRef.current = 'pinch';
+      pinchStartDistRef.current = Math.max(10, dist);
+      pinchStartRangeRef.current = { ...viewRange };
+      isPanningRef.current = false;
+      return;
+    }
+    if (e.touches.length === 1) {
+      const touch = e.touches[0];
+      const pos = getCoordsFromClient(touch.clientX, touch.clientY);
+      touchModeRef.current = 'none';
+      placeDrawingOrStartPan(pos, true);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (bars.length === 0) return;
+
+    // Two-finger pinch-to-zoom
+    if (e.touches.length === 2 && bars.length >= 10) {
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      const scale = pinchStartDistRef.current / Math.max(10, dist);
+      const startCount = pinchStartRangeRef.current.end - pinchStartRangeRef.current.start + 1;
+      const nextCount = Math.max(15, Math.min(bars.length, Math.round(startCount * scale)));
+      const midX = (t1.clientX + t2.clientX) / 2;
+      const midCoords = getCoordsFromClient(midX, (t1.clientY + t2.clientY) / 2);
+      const focusRatio = Math.max(0, Math.min(1, midCoords.x / layout.plotWidth));
+      const deltaCount = nextCount - startCount;
+      let nextStart = Math.round(pinchStartRangeRef.current.start - deltaCount * focusRatio);
+      let nextEnd = nextStart + nextCount - 1;
+      if (nextEnd >= bars.length) {
+        nextEnd = bars.length - 1;
+        nextStart = Math.max(0, nextEnd - nextCount + 1);
+      }
+      if (nextStart < 0) {
+        nextStart = 0;
+        nextEnd = Math.min(bars.length - 1, nextCount - 1);
+      }
+      setViewRange({ start: nextStart, end: nextEnd });
+      return;
+    }
+
+    // Single-finger horizontal pan / crosshair scrub
+    if (e.touches.length === 1 && activeTool === 'cursor' && isPanningRef.current) {
+      const touch = e.touches[0];
+      const pos = getCoordsFromClient(touch.clientX, touch.clientY);
+      const dx = pos.x - panStartXRef.current;
+      const dy = pos.y - panStartYRef.current;
+
+      if (touchModeRef.current === 'none' && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+        touchModeRef.current = Math.abs(dx) >= Math.abs(dy) ? 'pan' : 'vertical';
+      }
+
+      if (touchModeRef.current === 'vertical') {
+        return;
+      }
+
+      setHoverPos(pos);
+
+      if (touchModeRef.current === 'pan') {
+        const step = layout.plotWidth / Math.max(1, panStartRangeRef.current.end - panStartRangeRef.current.start + 1);
+        const barShift = Math.round(-dx / Math.max(2, step));
+        const count = panStartRangeRef.current.end - panStartRangeRef.current.start;
+        let nextStart = panStartRangeRef.current.start + barShift;
+        nextStart = Math.max(0, Math.min(bars.length - 1 - count, nextStart));
+        setViewRange({
+          start: nextStart,
+          end: Math.min(bars.length - 1, nextStart + count),
+        });
+      }
+    }
+  };
+
+  const handleTouchEnd = () => {
+    isPanningRef.current = false;
+    touchModeRef.current = 'none';
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -1288,9 +1400,9 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const cursorClass =
     activeTool === 'cursor'
       ? isPanningRef.current
-        ? 'cursor-grabbing'
-        : 'cursor-crosshair'
-      : 'cursor-cell';
+        ? 'cursor-grabbing touch-pan-y'
+        : 'cursor-crosshair touch-pan-y'
+      : 'cursor-cell touch-none';
 
   return (
     <div
@@ -1300,7 +1412,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     >
       {/* Top OHLCV & Indicator Live Readout Bar */}
       {activeBar && (
-        <div className="pointer-events-none absolute top-1.5 left-2.5 right-20 z-10 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+        <div className="pointer-events-none absolute top-1.5 left-2 sm:left-2.5 right-18 sm:right-20 z-10 flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-0.5 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
           <span className="font-semibold text-slate-900 dark:text-slate-100">
             O {formatPlainNumber(activeBar.open)}
           </span>
@@ -1316,27 +1428,27 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             C {formatPlainNumber(activeBar.close)}
           </span>
           {activeBar.volume > 0 && (
-            <span className="text-slate-500 dark:text-slate-400">
+            <span className="hidden sm:inline text-slate-500 dark:text-slate-400">
               Vol {formatCompactNumber(activeBar.volume)}
             </span>
           )}
           {indicatorConfig.sma20 && indicators.sma20[hoveredIndex] !== null && (
-            <span className="text-blue-600 dark:text-blue-400">
+            <span className="hidden sm:inline text-blue-600 dark:text-blue-400">
               SMA{indicatorConfig.sma20Period} {formatPlainNumber(indicators.sma20[hoveredIndex]!)}
             </span>
           )}
           {indicatorConfig.sma50 && indicators.sma50[hoveredIndex] !== null && (
-            <span className="text-amber-600 dark:text-amber-400">
+            <span className="hidden md:inline text-amber-600 dark:text-amber-400">
               SMA{indicatorConfig.sma50Period} {formatPlainNumber(indicators.sma50[hoveredIndex]!)}
             </span>
           )}
           {indicatorConfig.ema12 && indicators.ema12[hoveredIndex] !== null && (
-            <span className="text-teal-600 dark:text-teal-400">
+            <span className="hidden md:inline text-teal-600 dark:text-teal-400">
               EMA12 {formatPlainNumber(indicators.ema12[hoveredIndex]!)}
             </span>
           )}
           {indicatorConfig.bollinger && indicators.bollinger.upper[hoveredIndex] !== null && (
-            <span className="text-blue-500 dark:text-blue-300">
+            <span className="hidden md:inline text-blue-500 dark:text-blue-300">
               BB {formatPlainNumber(indicators.bollinger.upper[hoveredIndex]!)} /{' '}
               {formatPlainNumber(indicators.bollinger.lower[hoveredIndex]!)}
             </span>
@@ -1372,14 +1484,14 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
       {/* Active Drawing Tool Hint */}
       {activeTool !== 'cursor' && !noteModal && (
-        <div className="pointer-events-none absolute top-1.5 right-20 z-10 text-[11px] font-medium text-blue-700 dark:text-blue-300 bg-blue-50/90 dark:bg-blue-950/80 px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800">
+        <div className="pointer-events-none absolute top-1.5 right-18 sm:right-20 z-10 text-[10px] sm:text-[11px] font-medium text-blue-700 dark:text-blue-300 bg-blue-50/95 dark:bg-blue-950/90 px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800">
           {draftPoint
-            ? 'Click second point to complete'
+            ? 'Tap second point'
             : activeTool === 'hline'
-              ? 'Click chart to place horizontal level'
+              ? 'Tap chart to place level'
               : activeTool === 'note'
-                ? 'Click chart to pin annotation'
-                : 'Click start point on chart'}
+                ? 'Tap chart to pin note'
+                : 'Tap start point on chart'}
         </div>
       )}
 
@@ -1391,6 +1503,10 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseLeave}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onWheel={handleWheel}
       />
 

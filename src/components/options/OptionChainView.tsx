@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   CandlestickChart,
+  ChevronDown,
+  ChevronUp,
   Layers,
   Minus,
   RefreshCw,
+  Search,
   Shield,
   Target,
   TrendingDown,
@@ -15,6 +18,7 @@ import type {
   MarketRegion,
   OptionChainResponse,
   OptionChainRow,
+  OptionDirectoryItem,
   OptionLeg,
 } from '../../types/market.ts';
 import {
@@ -33,6 +37,7 @@ interface OptionChainViewProps {
 
 type StrikeWindow = '10' | '20' | 'all';
 type ChainMetricMode = 'oi' | 'greeks';
+type DirectoryTab = 'indices' | 'in_stocks' | 'us_stocks';
 
 interface SelectedContract {
   side: 'CALL' | 'PUT';
@@ -40,26 +45,31 @@ interface SelectedContract {
   leg: OptionLeg;
 }
 
-const INDIA_QUICK_OPTIONS: Array<{ symbol: string; label: string }> = [
-  { symbol: '^NSEI', label: 'NIFTY 50' },
-  { symbol: '^NSEBANK', label: 'BANKNIFTY' },
-  { symbol: '^BSESN', label: 'SENSEX' },
-  { symbol: 'RELIANCE.NS', label: 'RELIANCE' },
-  { symbol: 'HDFCBANK.NS', label: 'HDFCBANK' },
-  { symbol: 'TCS.NS', label: 'TCS' },
-  { symbol: 'ICICIBANK.NS', label: 'ICICIBANK' },
-  { symbol: 'INFY.NS', label: 'INFY' },
-  { symbol: 'SBIN.NS', label: 'SBIN' },
-  { symbol: 'TMPV.NS', label: 'TMPV' },
-];
-
-const US_QUICK_OPTIONS: Array<{ symbol: string; label: string }> = [
-  { symbol: 'NVDA', label: 'NVDA' },
-  { symbol: 'AAPL', label: 'AAPL' },
-  { symbol: 'TSLA', label: 'TSLA' },
-  { symbol: 'MSFT', label: 'MSFT' },
-  { symbol: 'AMZN', label: 'AMZN' },
-  { symbol: 'META', label: 'META' },
+const FALLBACK_DIRECTORY: OptionDirectoryItem[] = [
+  { symbol: '^NSEI', label: 'NIFTY 50', name: 'Nifty 50 Index', category: 'index', market: 'IN', exchange: 'NSE', sector: 'Index' },
+  { symbol: '^NSEBANK', label: 'BANKNIFTY', name: 'Nifty Bank Index', category: 'index', market: 'IN', exchange: 'NSE', sector: 'Index' },
+  { symbol: '^BSESN', label: 'SENSEX', name: 'BSE Sensex 30 Index', category: 'index', market: 'IN', exchange: 'BSE', sector: 'Index' },
+  { symbol: '^CNXFIN', label: 'FINNIFTY', name: 'Nifty Financial Services', category: 'index', market: 'IN', exchange: 'NSE', sector: 'Index' },
+  { symbol: '^NSEMDCP50', label: 'MIDCPNIFTY', name: 'Nifty Midcap Select', category: 'index', market: 'IN', exchange: 'NSE', sector: 'Index' },
+  { symbol: 'RELIANCE.NS', label: 'RELIANCE', name: 'Reliance Industries', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Energy' },
+  { symbol: 'HDFCBANK.NS', label: 'HDFCBANK', name: 'HDFC Bank', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Banking' },
+  { symbol: 'ICICIBANK.NS', label: 'ICICIBANK', name: 'ICICI Bank', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Banking' },
+  { symbol: 'TCS.NS', label: 'TCS', name: 'Tata Consultancy Services', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'IT' },
+  { symbol: 'INFY.NS', label: 'INFY', name: 'Infosys', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'IT' },
+  { symbol: 'SBIN.NS', label: 'SBIN', name: 'State Bank of India', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Banking' },
+  { symbol: 'AXISBANK.NS', label: 'AXISBANK', name: 'Axis Bank', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Banking' },
+  { symbol: 'BAJFINANCE.NS', label: 'BAJFINANCE', name: 'Bajaj Finance', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Financials' },
+  { symbol: 'TITAN.NS', label: 'TITAN', name: 'Titan Company', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Consumer' },
+  { symbol: 'HAL.NS', label: 'HAL', name: 'Hindustan Aeronautics', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Defence' },
+  { symbol: 'TMPV.NS', label: 'TMPV', name: 'Tata Motors Passenger Vehicles', category: 'stock', market: 'IN', exchange: 'NSE', sector: 'Auto' },
+  { symbol: 'SPY', label: 'SPY', name: 'SPDR S&P 500 ETF', category: 'index', market: 'US', exchange: 'NYSE ARCA', sector: 'Index ETF' },
+  { symbol: 'QQQ', label: 'QQQ', name: 'Invesco QQQ Trust', category: 'index', market: 'US', exchange: 'NASDAQ', sector: 'Index ETF' },
+  { symbol: 'NVDA', label: 'NVDA', name: 'NVIDIA Corp', category: 'stock', market: 'US', exchange: 'NASDAQ', sector: 'Semiconductors' },
+  { symbol: 'AAPL', label: 'AAPL', name: 'Apple Inc', category: 'stock', market: 'US', exchange: 'NASDAQ', sector: 'Technology' },
+  { symbol: 'TSLA', label: 'TSLA', name: 'Tesla Inc', category: 'stock', market: 'US', exchange: 'NASDAQ', sector: 'Auto & AI' },
+  { symbol: 'MSFT', label: 'MSFT', name: 'Microsoft Corp', category: 'stock', market: 'US', exchange: 'NASDAQ', sector: 'Technology' },
+  { symbol: 'AMZN', label: 'AMZN', name: 'Amazon.com Inc', category: 'stock', market: 'US', exchange: 'NASDAQ', sector: 'Consumer Tech' },
+  { symbol: 'META', label: 'META', name: 'Meta Platforms Inc', category: 'stock', market: 'US', exchange: 'NASDAQ', sector: 'Technology' },
 ];
 
 function formatStrike(value: number, currency: string): string {
@@ -121,6 +131,117 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [refreshSeq, setRefreshSeq] = useState<number>(0);
   const [selectedContract, setSelectedContract] = useState<SelectedContract | null>(null);
+
+  // All-stock Option Chain directory & live search state
+  const [directory, setDirectory] = useState<OptionDirectoryItem[]>(FALLBACK_DIRECTORY);
+  const [dirTab, setDirTab] = useState<DirectoryTab>(() =>
+    marketRegion === 'US' ? 'us_stocks' : 'in_stocks'
+  );
+  const [showAllStocks, setShowAllStocks] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchResults, setSearchResults] = useState<OptionDirectoryItem[]>([]);
+  const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [searching, setSearching] = useState<boolean>(false);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+
+  // Hydrate full optionable directory (all India F&O stocks + Indices + US stocks)
+  useEffect(() => {
+    let active = true;
+    fetch('/api/market/options/directory')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { items?: OptionDirectoryItem[] } | null) => {
+        if (active && Array.isArray(payload?.items) && payload.items.length > 0) {
+          setDirectory(payload.items);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Keep directory category tab aligned with global Market Region switcher
+  useEffect(() => {
+    if (marketRegion === 'US' && dirTab === 'in_stocks') {
+      setDirTab('us_stocks');
+    } else if (marketRegion === 'IN' && dirTab === 'us_stocks') {
+      setDirTab('in_stocks');
+    }
+  }, [marketRegion, dirTab]);
+
+  // Live search across curated directory + live NSE F&O / US stock exchanges
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+
+    const qLower = q.toLowerCase();
+    const instantLocal = directory.filter(
+      (item) =>
+        item.symbol.toLowerCase().includes(qLower) ||
+        item.label.toLowerCase().includes(qLower) ||
+        item.name.toLowerCase().includes(qLower) ||
+        item.sector.toLowerCase().includes(qLower)
+    );
+    setSearchResults(instantLocal.slice(0, 18));
+
+    if (q.length < 2) {
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await fetch(
+          `/api/market/options/directory?q=${encodeURIComponent(q)}&market=${encodeURIComponent(
+            marketRegion
+          )}`,
+          { signal: controller.signal }
+        );
+        if (res.ok) {
+          const payload = (await res.json()) as { items?: OptionDirectoryItem[] };
+          if (Array.isArray(payload.items)) {
+            setSearchResults(payload.items);
+          }
+        }
+      } catch {
+        // ignore abort/network error
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
+      }
+    }, 200);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, directory, marketRegion]);
+
+  // Close search dropdown on outside click or Escape
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSearchOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [searchOpen]);
 
   // Reset expiry & inspected contract when underlying symbol changes
   useEffect(() => {
@@ -220,35 +341,63 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
     return maxVal;
   }, [oiProfileRows]);
 
-  const quickGroups = useMemo(() => {
-    if (marketRegion === 'IN') return [{ label: 'India F&O', items: INDIA_QUICK_OPTIONS }];
-    if (marketRegion === 'US') return [{ label: 'US Options', items: US_QUICK_OPTIONS }];
-    return [
-      { label: 'India F&O', items: INDIA_QUICK_OPTIONS },
-      { label: 'US Options', items: US_QUICK_OPTIONS },
+  const directoryTabs = useMemo(() => {
+    const indices = directory.filter((item) => {
+      if (item.category !== 'index') return false;
+      if (marketRegion === 'IN') return item.market === 'IN';
+      if (marketRegion === 'US') return item.market === 'US';
+      return true;
+    });
+    const inStocks = directory.filter((item) => item.category === 'stock' && item.market === 'IN');
+    const usStocks = directory.filter((item) => item.category === 'stock' && item.market === 'US');
+
+    const tabs: Array<{ id: DirectoryTab; label: string; items: OptionDirectoryItem[] }> = [
+      { id: 'indices', label: marketRegion === 'US' ? 'US ETFs' : 'Indices', items: indices },
     ];
-  }, [marketRegion]);
+    if (marketRegion !== 'US') {
+      tabs.push({ id: 'in_stocks', label: `India F&O Stocks (${inStocks.length})`, items: inStocks });
+    }
+    if (marketRegion !== 'IN') {
+      tabs.push({ id: 'us_stocks', label: `US Stocks (${usStocks.length})`, items: usStocks });
+    }
+    return tabs;
+  }, [directory, marketRegion]);
+
+  const activeTabItems = useMemo(() => {
+    const found = directoryTabs.find((t) => t.id === dirTab) ?? directoryTabs[0];
+    return found?.items ?? [];
+  }, [directoryTabs, dirTab]);
+
+  const displayedQuickItems = useMemo(() => {
+    if (showAllStocks) return activeTabItems;
+    const sliced = activeTabItems.slice(0, 14);
+    if (!sliced.some((item) => item.symbol === selectedSymbol)) {
+      const selectedItem = activeTabItems.find((item) => item.symbol === selectedSymbol);
+      if (selectedItem) return [selectedItem, ...sliced.slice(0, 13)];
+    }
+    return sliced;
+  }, [activeTabItems, showAllStocks, selectedSymbol]);
 
   const currency = data?.currency ?? (selectedSymbol.endsWith('.NS') || selectedSymbol.startsWith('^NSE') || selectedSymbol.startsWith('^BSE') ? 'INR' : 'USD');
   const market = data?.market ?? (currency === 'INR' ? 'IN' : 'US');
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4 sm:gap-5">
       {/* Page Header & Controls */}
-      <div className="flex flex-col gap-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 font-display">
+      <div className="flex flex-col gap-3 sm:gap-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-3.5 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 font-display">
                 {getDisplayTicker(selectedSymbol)} Option Chain
               </h1>
               {data && (
-                <span className="text-sm text-slate-500 dark:text-slate-400">
+                <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 truncate">
                   {data.name}
                 </span>
               )}
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
               <span>{data?.exchange ?? 'Derivatives'}</span>
               {data && (
                 <>
@@ -375,27 +524,179 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
           </div>
         </div>
 
-        {/* Quick Optionable Underlyings Switcher */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-y-2 gap-x-4">
-          {quickGroups.map((group, gIdx) => (
-            <div key={group.label} className="flex flex-wrap items-center gap-1.5">
-              {gIdx > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-slate-700 mr-2"
-                />
+        {/* Search Any Stock Option Chain + Categorized F&O Directory */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            {/* Inline Stock Option Chain Search Picker */}
+            <div ref={searchBoxRef} className="relative w-full sm:w-80 lg:w-96">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                placeholder="Search any NSE F&O or US stock (e.g. AXISBANK, TITAN, HAL, SPY)..."
+                aria-label="Search stock option chain"
+                className="w-full pl-8 pr-8 py-2 sm:py-1.5 text-base sm:text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                  }}
+                  aria-label="Clear option search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               )}
-              <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 mr-1 whitespace-nowrap">
-                {group.label}:
-              </span>
-              {group.items.map((item) => {
+
+              {/* Live Dropdown Results */}
+              {searchOpen && (searchQuery.trim().length > 0 || searchResults.length > 0) && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  {searching && searchResults.length === 0 ? (
+                    <div className="px-3.5 py-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                      Searching NSE F&amp;O &amp; US option chains...
+                    </div>
+                  ) : searchResults.length === 0 ? (
+                    <div className="px-3.5 py-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                      No matching stocks found for &ldquo;{searchQuery.trim()}&rdquo;.
+                    </div>
+                  ) : (
+                    searchResults.map((item) => {
+                      const active = selectedSymbol === item.symbol;
+                      return (
+                        <button
+                          key={item.symbol}
+                          type="button"
+                          onClick={() => {
+                            handleSelectUnderlying(item.symbol);
+                            setSearchQuery('');
+                            setSearchOpen(false);
+                            setShowAllStocks(false);
+                          }}
+                          className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-blue-50 dark:bg-blue-950/40'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-baseline gap-2">
+                              <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 shrink-0">
+                                {item.label}
+                              </span>
+                              <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                              {item.exchange} · {item.sector}
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 shrink-0">
+                            Open Chain
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Category Switcher: Indices | India F&O Stocks | US Stocks */}
+            <div className="flex items-center justify-between sm:justify-end gap-2 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 shrink-0">
+                {directoryTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setDirTab(tab.id);
+                      setShowAllStocks(false);
+                    }}
+                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                      dirTab === tab.id
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {activeTabItems.length > 14 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllStocks((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {showAllStocks ? (
+                    <>
+                      Compact
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </>
+                  ) : (
+                    <>
+                      All {activeTabItems.length}
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Quick Horizontal Rail OR Expanded All-Stocks Grid */}
+          {showAllStocks ? (
+            <div className="pt-1 grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-1.5 max-h-64 overflow-y-auto pr-1">
+              {activeTabItems.map((item) => {
+                const active = selectedSymbol === item.symbol;
+                return (
+                  <button
+                    key={item.symbol}
+                    type="button"
+                    onClick={() => {
+                      handleSelectUnderlying(item.symbol);
+                      setShowAllStocks(false);
+                    }}
+                    title={`${item.name} (${item.exchange})`}
+                    className={`px-2.5 py-2 text-left rounded-md border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/70 text-slate-800 dark:text-slate-200 hover:border-blue-400 dark:hover:border-blue-500'
+                    }`}
+                  >
+                    <div className="font-mono text-xs font-semibold truncate">{item.label}</div>
+                    <div
+                      className={`text-[10px] truncate ${
+                        active ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {item.sector}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
+              {displayedQuickItems.map((item) => {
                 const active = selectedSymbol === item.symbol;
                 return (
                   <button
                     key={item.symbol}
                     type="button"
                     onClick={() => handleSelectUnderlying(item.symbol)}
-                    className={`px-2.5 py-1 text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    title={`${item.name} (${item.exchange})`}
+                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       active
                         ? 'bg-blue-600 text-white'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
@@ -406,7 +707,7 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
                 );
               })}
             </div>
-          ))}
+          )}
         </div>
       </div>
 
@@ -460,14 +761,14 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
       {data && (
         <>
           {/* 5-Column Derivatives Intelligence KPI Strip */}
-          <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
+          <div className="border border-slate-200 dark:border-slate-800 bg-slate-200 dark:bg-slate-800 rounded-lg grid grid-cols-2 lg:grid-cols-5 gap-px overflow-hidden">
             {/* KPI 1: Put-Call Ratio */}
-            <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+            <div className="p-3 sm:p-4 bg-white dark:bg-slate-900">
+              <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium">
                 Put-Call Ratio (PCR)
               </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+              <div className="mt-1 flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+                <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
                   {data.summary.pcr.toFixed(2)}
                 </span>
                 <span
@@ -489,25 +790,25 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
                   {data.summary.pcrSignal}
                 </span>
               </div>
-              <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <div className="mt-1 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
                 PE {formatOiValue(data.summary.totalPutOi, market)} · CE{' '}
                 {formatOiValue(data.summary.totalCallOi, market)}
               </div>
             </div>
 
             {/* KPI 2: Max Pain Strike */}
-            <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+            <div className="p-3 sm:p-4 bg-white dark:bg-slate-900">
+              <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium">
                 Max Pain Strike
               </div>
               <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
                   {data.summary.maxPain !== null
                     ? formatStrike(data.summary.maxPain, currency)
                     : '—'}
                 </span>
               </div>
-              <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <div className="mt-1 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
                 {data.summary.maxPain !== null && data.spotPrice > 0
                   ? `${formatSignedPercent(
                       ((data.summary.maxPain - data.spotPrice) / data.spotPrice) * 100
@@ -517,49 +818,49 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
             </div>
 
             {/* KPI 3: Strongest Support (Max Put OI) */}
-            <div className="p-4">
-              <div className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+            <div className="p-3 sm:p-4 bg-white dark:bg-slate-900">
+              <div className="flex items-center gap-1 text-[11px] sm:text-xs text-emerald-700 dark:text-emerald-400 font-medium">
                 <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                OI Support (Max Put)
+                <span className="truncate">OI Support</span>
               </div>
-              <div className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+              <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
                 {data.summary.maxPutOiStrike !== null
                   ? formatStrike(data.summary.maxPutOiStrike, currency)
                   : '—'}
               </div>
-              <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <div className="mt-1 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
                 Put OI {formatOiValue(data.summary.maxPutOi, market)}
               </div>
             </div>
 
             {/* KPI 4: Strongest Resistance (Max Call OI) */}
-            <div className="p-4">
-              <div className="flex items-center gap-1 text-xs text-red-700 dark:text-red-400 font-medium">
+            <div className="p-3 sm:p-4 bg-white dark:bg-slate-900">
+              <div className="flex items-center gap-1 text-[11px] sm:text-xs text-red-700 dark:text-red-400 font-medium">
                 <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                OI Resistance (Max Call)
+                <span className="truncate">OI Resistance</span>
               </div>
-              <div className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+              <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
                 {data.summary.maxCallOiStrike !== null
                   ? formatStrike(data.summary.maxCallOiStrike, currency)
                   : '—'}
               </div>
-              <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <div className="mt-1 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
                 Call OI {formatOiValue(data.summary.maxCallOi, market)}
               </div>
             </div>
 
             {/* KPI 5: ATM Straddle & Expected Move */}
-            <div className="p-4 col-span-2 lg:col-span-1">
-              <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 font-medium">
+            <div className="p-3 sm:p-4 bg-white dark:bg-slate-900 col-span-2 lg:col-span-1">
+              <div className="flex items-center gap-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium">
                 <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 ATM Straddle ({formatStrike(data.summary.atmStrike, currency)})
               </div>
-              <div className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+              <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
                 {data.summary.atmStraddle !== null
                   ? formatPrice(data.summary.atmStraddle, currency)
                   : '—'}
               </div>
-              <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <div className="mt-1 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                 {data.summary.expectedMovePct !== null
                   ? `Implied Move ±${data.summary.expectedMovePct.toFixed(2)}%`
                   : 'Combined CE + PE premium'}
@@ -569,7 +870,7 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
 
           {/* Open Interest Wall Distribution Chart (±6 Strikes around ATM) */}
           {oiProfileRows.length > 0 && (
-            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-4">
+            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-3.5 sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-display">
@@ -600,7 +901,7 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
                   return (
                     <div
                       key={row.strike}
-                      className={`grid grid-cols-[1fr_76px_1fr] items-center gap-2 py-1 px-1.5 rounded ${
+                      className={`grid grid-cols-[1fr_64px_1fr] sm:grid-cols-[1fr_76px_1fr] items-center gap-1.5 sm:gap-2 py-1 px-1.5 rounded ${
                         row.isAtm ? 'bg-blue-50/70 dark:bg-blue-950/30' : ''
                       }`}
                     >
@@ -649,8 +950,8 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
 
           {/* Selected Contract Inspector Strip */}
           {selectedContract && (
-            <div className="border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/25 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+            <div className="border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/25 rounded-lg px-3.5 sm:px-4 py-3 flex items-start sm:items-center justify-between gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-4 sm:gap-x-5 gap-y-2.5 text-xs flex-1">
                 <div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
                     Selected Contract
@@ -746,28 +1047,31 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
 
           {/* Classic Split Option Chain Table: CALLS | STRIKE | PUTS */}
           <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <div className="px-3.5 sm:px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
                   Option Chain Matrix
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>Click any Call or Put row cell to calculate breakeven &amp; lot capital</span>
+                <span className="hidden sm:inline" aria-hidden="true">·</span>
+                <span className="hidden sm:inline">Click any Call or Put row cell to calculate breakeven &amp; lot capital</span>
+                <span className="sm:hidden text-[11px] text-slate-500 dark:text-slate-400">
+                  Tap any CE/PE cell · Swipe for full columns
+                </span>
               </div>
               <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-xs bg-amber-100 dark:bg-amber-900/50 border border-amber-300/70 dark:border-amber-700/70" />
-                  In-the-Money (ITM)
+                  ITM
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-xs bg-blue-100 dark:bg-blue-900/50 border border-blue-400/70 dark:border-blue-700" />
-                  At-the-Money (ATM)
+                  ATM
                 </span>
               </div>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-xs font-mono tabular-nums">
+              <table className="w-full border-collapse text-[11px] sm:text-xs font-mono tabular-nums">
                 <thead>
                   {/* Top Split Banner */}
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 font-sans text-[11px] font-semibold tracking-wide">

@@ -89,6 +89,47 @@ export interface IndicatorConfig {
 }
 
 export type SignalAction = 'Strong Buy' | 'Buy' | 'Hold' | 'Sell' | 'Strong Sell';
+export type SignalOutcome = 'active' | 'target1_hit' | 'target2_hit' | 'sl_hit';
+export type SignalAnchorType = 'session_open' | 'signal_trigger' | 'latest_close';
+
+export interface VerifiedSignalRecord {
+  time: number; // Unix timestamp in seconds when signal triggered
+  type: 'BUY' | 'SELL';
+  reason: string;
+  entryPrice: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  outcome: SignalOutcome;
+  outcomeTime: number | null;
+  pnlPercent: number;
+}
+
+export interface RecordedSignalEntry {
+  id: string;
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+  timeframe: TimeframeKey;
+  action: SignalAction;
+  score: number;
+  entryPrice: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  signalTime: number; // Unix seconds of the candle that generated this signal
+  recordedAt: number; // Unix ms when recorded into the journal
+  sessionDate: string; // YYYY-MM-DD
+  anchorType: SignalAnchorType;
+  source: 'auto_open' | 'manual';
+  summaryReason: string;
+  // Frozen outcome if already resolved at or after recording
+  outcome: SignalOutcome;
+  outcomeTime: number | null;
+  highestSeen: number;
+  lowestSeen: number;
+}
 
 export interface BatchSignalItem {
   symbol: string;
@@ -99,6 +140,7 @@ export interface BatchSignalItem {
   neutralCount: number;
   sellCount: number;
   entryPrice: number;
+  currentPrice: number;
   stopLoss: number | null;
   target1: number | null;
   target2: number | null;
@@ -109,6 +151,13 @@ export interface BatchSignalItem {
   supertrendState: 'Bullish' | 'Bearish' | 'Neutral';
   macdState: 'Bullish' | 'Bearish' | 'Neutral';
   summaryReason: string;
+  signalTime: number; // Unix seconds of the locked anchor candle
+  signalAnchorType: SignalAnchorType;
+  outcome: SignalOutcome;
+  outcomeTime: number | null;
+  pnlPercent: number;
+  recentWinRate: number | null;
+  recentTotalCalls: number;
   dataSource: 'live' | 'simulated';
 }
 
@@ -259,6 +308,16 @@ export interface OptionChainResponse {
   summary: OptionChainSummary;
   dataSource: 'live';
   updatedAt: number;
+}
+
+export interface OptionDirectoryItem {
+  symbol: string;
+  label: string;
+  name: string;
+  category: 'index' | 'stock';
+  market: 'IN' | 'US';
+  exchange: string;
+  sector: string;
 }
 
 export interface SearchResult {
